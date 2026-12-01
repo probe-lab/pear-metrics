@@ -30,6 +30,7 @@
   "devDependencies": {
     "blind-peer": "^3.21.0",
     "brittle": "^4.1.0",
+    "hyperdht": "^6.37.0",
     "hyperswarm": "^4.17.0",
     "lunte": "^1.8.4",
     "prettier": "^3.9.6",
@@ -59,7 +60,6 @@
     "compact-encoding": "^3.7.1",
     "corestore": "^7.16.1",
     "hypercore-crypto": "^3.7.0",
-    "hyperdht": "^6.37.0",
     "hyperswarm-stats": "^1.3.4",
     "safety-catch": "^1.0.3",
     "which-runtime": "^1.3.2",

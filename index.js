@@ -2,7 +2,6 @@ const { EventEmitter } = require('events')
 const fs = require('fs')
 const BlindPeering = require('blind-peering')
 const Corestore = require('corestore')
-const DHT = require('hyperdht')
 const crypto = require('hypercore-crypto')
 const HyperswarmStats = require('hyperswarm-stats')
 const safetyCatch = require('safety-catch')
@@ -12,7 +11,7 @@ const Token = require('./lib/token')
 const { readCounters, subtract, natType } = require('./lib/network')
 
 class PearMetrics extends EventEmitter {
-  constructor({ swarm, storage, token, bootstrap, interval = 60_000 } = {}) {
+  constructor({ swarm, dht, storage, token, interval = 60_000 } = {}) {
     super()
 
     if (!swarm) throw new Error('swarm is required')
@@ -22,11 +21,13 @@ class PearMetrics extends EventEmitter {
     const { referrer, appSecret, collectorPublicKey, blindPeers } = Token.decode(token)
 
     this.swarm = swarm
+    // Reaches the blind peers. Owned by the app: never destroyed here. Its
+    // DHT requests show in the samples when it is the measured swarm's node.
+    this.dht = dht || swarm.dht
     this.storage = storage
     this.referrer = referrer
     this.collectorPublicKey = collectorPublicKey
     this.blindPeers = blindPeers
-    this.bootstrap = bootstrap
     this.interval = interval
 
     this._appKeyPair = crypto.keyPair(appSecret)
@@ -37,10 +38,6 @@ class PearMetrics extends EventEmitter {
     this._store = null
     this._log = null
     this._appending = Promise.resolve()
-
-    // Its own DHT node for sending, separate from the measured swarm. Null
-    // while closed, and when the token has no blind peers.
-    this.dht = null
     this._blind = null
   }
 
@@ -97,9 +94,7 @@ class PearMetrics extends EventEmitter {
 
     if (this._blind !== null) {
       await this._blind.close()
-      await this.dht.destroy()
       this._blind = null
-      this.dht = null
     }
 
     if (this._store !== null) {
@@ -126,7 +121,6 @@ class PearMetrics extends EventEmitter {
   _send() {
     if (this.blindPeers.length === 0) return
 
-    this.dht = new DHT({ bootstrap: this.bootstrap })
     this._blind = new BlindPeering(this.dht, this._store, {
       blindPeers: this.blindPeers.map((key) => ({ key }))
     })

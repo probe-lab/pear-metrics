@@ -8,6 +8,7 @@ const z32 = require('z32')
 const b4a = require('b4a')
 const crypto = require('hypercore-crypto')
 const Hyperswarm = require('hyperswarm')
+const DHT = require('hyperdht')
 const createTestnet = require('hyperdht/testnet')
 const PearMetrics = require('.')
 const entry = require('./lib/entry')
@@ -255,32 +256,51 @@ test('log: opt-out writes no last sample', async (t) => {
   t.is(samples, 0)
 })
 
-test('send: the blind peer gets the log', async (t) => {
-  const { blindPeer, opts } = await sendNetwork(t)
-  const metrics = new PearMetrics(opts)
-  t.teardown(() => metrics.close(), { order: -1 })
+test("send: the blind peer gets the log over the swarm's DHT node", async (t) => {
+  const { bootstrap, blindPeer, opts } = await sendNetwork(t)
+  const swarm = new Hyperswarm({ bootstrap })
+  t.teardown(() => swarm.destroy(), { order: 0 })
 
+  const metrics = new PearMetrics({ ...opts, swarm })
   await metrics.enable()
   const key = metrics.key
   await once(metrics, 'sample')
 
-  const held = blindPeer.store.get({ key })
-  await held.ready()
-  t.teardown(() => held.close(), { order: -1 })
+  t.ok(await holds(t, blindPeer, key), 'join entry and a sample arrive')
 
-  t.ok(await waitUntil(() => held.contiguousLength >= 2), 'join entry and a sample arrive')
+  await metrics.close()
+  t.absent(swarm.dht.destroyed, "the app's DHT node stays open")
+})
 
-  const join = entry.unseal(await held.get(0), key, APP_COLLECTOR)
-  t.is(join.type, 'join', 'the collector can unseal what the blind peer holds')
+test('send: dht option, for a node that is not measured', async (t) => {
+  const { bootstrap, blindPeer, opts } = await sendNetwork(t)
+  const dht = new DHT({ bootstrap })
+  t.teardown(() => dht.destroy(), { order: 0 })
+
+  const metrics = new PearMetrics({ ...opts, dht })
+  await metrics.enable()
+  const key = metrics.key
+  await once(metrics, 'sample')
+
+  t.ok(await holds(t, blindPeer, key), 'join entry and a sample arrive')
+
+  await metrics.disable()
+  t.absent(dht.destroyed, "the app's DHT node stays open")
 })
 
 test('send: no blind peers in the token, no network', async (t) => {
-  const metrics = new PearMetrics(await options(t))
+  const dht = {
+    on() {
+      t.fail('used the DHT node')
+    }
+  }
+  const metrics = new PearMetrics(await options(t, { dht }))
   t.teardown(() => metrics.close())
 
   await metrics.enable()
+  await once(metrics, 'sample')
 
-  t.is(metrics.dht, null)
+  t.pass('enabled without the DHT node')
 })
 
 async function sendNetwork(t) {
@@ -297,8 +317,21 @@ async function sendNetwork(t) {
   )
 
   const sendToken = token.encode({ ...APP, blindPeers: [blindPeer.publicKey] })
-  const opts = await options(t, { token: sendToken, bootstrap: testnet.bootstrap })
-  return { blindPeer, opts }
+  const opts = await options(t, { token: sendToken })
+  return { bootstrap: testnet.bootstrap, blindPeer, opts }
+}
+
+// True when the blind peer holds the join entry and a sample, and the
+// collector can unseal them
+async function holds(t, blindPeer, key) {
+  const held = blindPeer.store.get({ key })
+  await held.ready()
+  t.teardown(() => held.close(), { order: -1 })
+
+  if (!(await waitUntil(() => held.contiguousLength >= 2))) return false
+
+  const join = entry.unseal(await held.get(0), key, APP_COLLECTOR)
+  return join !== null && join.type === 'join'
 }
 
 async function waitUntil(fn, ms = 10000) {
