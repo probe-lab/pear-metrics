@@ -2,7 +2,7 @@
 
 Opt-in metrics for Pear apps.
 
-This package is in early development. It collects samples inside the app. It does not store or send them yet.
+This package is in early development. After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, sealed so that only the app's collector can read it, and sends the log to the blind peers in the app token.
 
 ## Usage
 
@@ -10,29 +10,40 @@ This package is in early development. It collects samples inside the app. It doe
 const Hyperswarm = require('hyperswarm')
 const PearMetrics = require('pear-metrics')
 
-const swarm = new Hyperswarm() // the swarm you want to measure
-const metrics = new PearMetrics({ swarm, interval: 60_000 })
+const gameSwarm = new Hyperswarm()
+const updaterSwarm = new Hyperswarm()
+
+const metrics = new PearMetrics({
+  swarms: { game: gameSwarm, updater: updaterSwarm }, // the swarms to measure, by name
+  dht: updaterSwarm.dht, // the DHT node that sends; default: the first swarm's
+  storage: './pear-metrics', // where the log is stored
+  token: APP_TOKEN // from pear-metrics-collector --init
+})
 
 metrics.on('sample', (sample) => console.log(sample))
 
 await metrics.enable() // after the user opts in
-await metrics.disable()
+await metrics.disable() // after the user opts out: deletes the log
+await metrics.close() // when the app shuts down, before the swarms are destroyed
 ```
 
-Metrics are off until you call `enable()`.
+Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes. The DHT requests for sending show in the samples of the node that sends.
 
 ## Sample
 
-| Field        | Content                                                                  |
-| ------------ | ------------------------------------------------------------------------ |
-| `time`       | Time of the sample, in milliseconds                                      |
-| `process`    | Process type, `worker` for now                                           |
-| `firewalled` | The DHT's firewalled flag                                                |
-| `natType`    | `open`, `consistent`, `random` or `unknown`, derived from the DHT        |
-| `connects`   | Outgoing connections attempted and opened, incoming connections opened   |
-| `punches`    | Holepunch attempts: `consistent`, `random`, `open`                       |
-| `requests`   | DHT request `responses` and `timeouts`                                   |
-| `loopLag`    | Event loop lag `p50` and `p99` in milliseconds since the previous sample |
+| Field                    | Content                                                                  |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `time`                   | Time of the sample, in milliseconds                                      |
+| `process`                | Process type, `worker` for now                                           |
+| `swarms.<name>.connects` | Outgoing connections attempted and opened, incoming connections opened   |
+| `dht.<name>.firewalled`  | The DHT node's firewalled flag                                           |
+| `dht.<name>.natType`     | `open`, `consistent`, `random` or `unknown`, derived from the DHT node   |
+| `dht.<name>.sends`       | `true` for the node that sends the log to the blind peers                |
+| `dht.<name>.punches`     | Holepunch attempts: `consistent`, `random`, `open`                       |
+| `dht.<name>.requests`    | DHT request `responses` and `timeouts`                                   |
+| `loopLag`                | Event loop lag `p50` and `p99` in milliseconds since the previous sample |
+
+`swarms` has one entry per swarm. `dht` has one entry per DHT node, under the name of the first swarm that uses it, so a node that two swarms share is counted once.
 
 `connects`, `punches` and `requests` are totals since `enable()`. A connection that starts before `enable()` and opens after it adds to `opened` only.
 

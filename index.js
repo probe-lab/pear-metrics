@@ -8,22 +8,23 @@ const safetyCatch = require('safety-catch')
 const entry = require('./lib/entry')
 const LoopLag = require('./lib/loop-lag')
 const Token = require('./lib/token')
-const { readCounters, subtract, natType } = require('./lib/network')
+const { readConnects, readDht, subtract, natType } = require('./lib/network')
 
 class PearMetrics extends EventEmitter {
-  constructor({ swarm, dht, storage, token, interval = 60_000 } = {}) {
+  constructor({ swarms, dht, storage, token, interval = 60_000 } = {}) {
     super()
 
-    if (!swarm) throw new Error('swarm is required')
+    if (!swarms || Object.keys(swarms).length === 0) throw new Error('swarms is required')
     if (!storage) throw new Error('storage is required')
     if (!token) throw new Error('token is required')
 
     const { referrer, appSecret, collectorPublicKey, blindPeers } = Token.decode(token)
 
-    this.swarm = swarm
-    // Reaches the blind peers. Owned by the app: never destroyed here. Its
-    // DHT requests show in the samples when it is the measured swarm's node.
-    this.dht = dht || swarm.dht
+    // The swarms to measure, by name: { game: gameSwarm, updater: updaterSwarm }
+    this.swarms = swarms
+    // Reaches the blind peers. Owned by the app: never destroyed here. When it
+    // is a measured node, its DHT requests show in the samples.
+    this.dht = dht || Object.values(swarms)[0].dht
     this.storage = storage
     this.referrer = referrer
     this.collectorPublicKey = collectorPublicKey
@@ -32,6 +33,12 @@ class PearMetrics extends EventEmitter {
 
     this._appKeyPair = crypto.keyPair(appSecret)
     this._stats = null
+    // One entry per DHT node, under the name of the first swarm that uses it,
+    // so a node shared by two swarms is counted once
+    this._nodes = new Map()
+    for (const [name, swarm] of Object.entries(swarms)) {
+      if (!this._nodes.has(swarm.dht)) this._nodes.set(swarm.dht, name)
+    }
     this._baseline = null
     this._loopLag = new LoopLag()
     this._timer = null
@@ -59,10 +66,15 @@ class PearMetrics extends EventEmitter {
     this._send()
 
     // Created on the first opt-in and kept, because it adds a listener to the swarm
-    if (this._stats === null) this._stats = new HyperswarmStats(this.swarm)
+    if (this._stats === null) {
+      this._stats = {}
+      for (const [name, swarm] of Object.entries(this.swarms)) {
+        this._stats[name] = new HyperswarmStats(swarm)
+      }
+    }
 
     // Activity from before the opt-in is never reported
-    this._baseline = readCounters(this._stats)
+    this._baseline = this._readCounters()
     this._loopLag.start()
     this._timer = setInterval(() => this._tick(), this.interval)
   }
@@ -140,15 +152,37 @@ class PearMetrics extends EventEmitter {
     this._appending = this._appending.then(() => log.append(sealed)).catch(safetyCatch)
   }
 
+  _readCounters() {
+    const swarms = {}
+    for (const [name, stats] of Object.entries(this._stats)) {
+      swarms[name] = { connects: readConnects(stats) }
+    }
+
+    const dht = {}
+    for (const name of this._nodes.values()) dht[name] = readDht(this._stats[name].dhtStats)
+
+    return { swarms, dht }
+  }
+
   // Every field is listed here on purpose: do not spread the stats objects,
   // they also hold data we must not collect, such as IP addresses
   _sample() {
+    const { swarms, dht } = subtract(this._readCounters(), this._baseline)
+
+    for (const [node, name] of this._nodes) {
+      dht[name] = {
+        firewalled: node.firewalled,
+        natType: natType(node),
+        sends: this._blind !== null && node === this.dht,
+        ...dht[name]
+      }
+    }
+
     return {
       time: Date.now(),
       process: 'worker',
-      firewalled: this._stats.dhtStats.isFirewalled,
-      natType: natType(this.swarm.dht),
-      ...subtract(readCounters(this._stats), this._baseline),
+      swarms,
+      dht,
       loopLag: this._loopLag.read()
     }
   }

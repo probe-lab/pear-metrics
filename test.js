@@ -14,8 +14,9 @@ const PearMetrics = require('.')
 const entry = require('./lib/entry')
 const token = require('./lib/token')
 
-test('requires a swarm', (t) => {
-  t.exception(() => new PearMetrics(), /swarm is required/)
+test('requires at least one swarm', (t) => {
+  t.exception(() => new PearMetrics(), /swarms is required/)
+  t.exception(() => new PearMetrics({ swarms: {} }), /swarms is required/)
 })
 
 test('is off until enabled, and off again after disable', async (t) => {
@@ -37,7 +38,7 @@ test('is off until enabled, and off again after disable', async (t) => {
 
 test('counts only what happens after the opt-in', async (t) => {
   const swarm = fakeSwarm()
-  const metrics = new PearMetrics(await options(t, { swarm }))
+  const metrics = new PearMetrics(await options(t, { swarms: { app: swarm } }))
   t.teardown(() => metrics.disable())
 
   swarm.stats.connects.client.attempted = 5
@@ -48,9 +49,36 @@ test('counts only what happens after the opt-in', async (t) => {
 
   const [sample] = await once(metrics, 'sample')
 
-  t.is(sample.connects.client.attempted, 2)
-  t.is(sample.requests.timeouts, 0)
-  t.is(sample.punches.random, 1)
+  t.is(sample.swarms.app.connects.client.attempted, 2)
+  t.is(sample.dht.app.requests.timeouts, 0)
+  t.is(sample.dht.app.punches.random, 1)
+})
+
+test('measures each named swarm, and a shared DHT node once', async (t) => {
+  const game = fakeSwarm()
+  const updater = fakeSwarm()
+  const chat = fakeSwarm({ dht: game.dht }) // shares the game swarm's node
+  const swarms = { game, updater, chat }
+  const metrics = new PearMetrics(await options(t, { swarms }))
+  t.teardown(() => metrics.disable())
+
+  await metrics.enable()
+  game.stats.connects.client.attempted += 1
+  chat.stats.connects.client.attempted += 3
+  game.dht.stats.requests.responses += 4
+  updater.dht.stats.requests.responses += 5
+  updater.dht.firewalled = false
+
+  const [sample] = await once(metrics, 'sample')
+
+  t.alike(Object.keys(sample.swarms), ['game', 'updater', 'chat'])
+  t.is(sample.swarms.game.connects.client.attempted, 1)
+  t.is(sample.swarms.chat.connects.client.attempted, 3)
+  t.alike(Object.keys(sample.dht), ['game', 'updater'], 'one entry per DHT node')
+  t.is(sample.dht.game.requests.responses, 4)
+  t.is(sample.dht.updater.requests.responses, 5)
+  t.is(sample.dht.updater.natType, 'open')
+  t.is(sample.dht.game.natType, 'consistent')
 })
 
 test('has only the listed fields', async (t) => {
@@ -60,15 +88,14 @@ test('has only the listed fields', async (t) => {
 
   const [sample] = await once(metrics, 'sample')
 
-  t.alike(Object.keys(sample).sort(), [
-    'connects',
+  t.alike(Object.keys(sample).sort(), ['dht', 'loopLag', 'process', 'swarms', 'time'])
+  t.alike(Object.keys(sample.swarms.app), ['connects'])
+  t.alike(Object.keys(sample.dht.app).sort(), [
     'firewalled',
-    'loopLag',
     'natType',
-    'process',
     'punches',
     'requests',
-    'time'
+    'sends'
   ])
   t.absent(JSON.stringify(sample).includes('203.0.113.7'), 'no IP address')
 })
@@ -84,11 +111,11 @@ test('derives the NAT type', async (t) => {
   for (const [state, expected] of cases) {
     const swarm = fakeSwarm()
     Object.assign(swarm.dht, state)
-    const metrics = new PearMetrics(await options(t, { swarm }))
+    const metrics = new PearMetrics(await options(t, { swarms: { app: swarm } }))
     await metrics.enable()
     const [sample] = await once(metrics, 'sample')
     await metrics.disable()
-    t.is(sample.natType, expected)
+    t.is(sample.dht.app.natType, expected)
   }
 })
 
@@ -112,8 +139,12 @@ test('counts real connections between two swarms', async (t) => {
   const testnet = await createTestnet(3, { teardown: t.teardown })
   const server = new Hyperswarm({ bootstrap: testnet.bootstrap })
   const client = new Hyperswarm({ bootstrap: testnet.bootstrap })
-  const serverMetrics = new PearMetrics(await options(t, { swarm: server, interval: 100 }))
-  const clientMetrics = new PearMetrics(await options(t, { swarm: client, interval: 100 }))
+  const serverMetrics = new PearMetrics(
+    await options(t, { swarms: { app: server }, interval: 100 })
+  )
+  const clientMetrics = new PearMetrics(
+    await options(t, { swarms: { app: client }, interval: 100 })
+  )
 
   t.teardown(
     async () => {
@@ -140,19 +171,19 @@ test('counts real connections between two swarms', async (t) => {
   const [clientSample] = await once(clientMetrics, 'sample')
   const [serverSample] = await once(serverMetrics, 'sample')
 
-  t.ok(clientSample.connects.client.attempted >= 1)
-  t.ok(clientSample.connects.client.opened >= 1)
-  t.ok(serverSample.connects.server.opened >= 1)
-  t.ok(clientSample.requests.responses > 0)
+  t.ok(clientSample.swarms.app.connects.client.attempted >= 1)
+  t.ok(clientSample.swarms.app.connects.client.opened >= 1)
+  t.ok(serverSample.swarms.app.connects.server.opened >= 1)
+  t.ok(clientSample.dht.app.requests.responses > 0)
   t.comment(JSON.stringify(clientSample))
 })
 
 test('requires storage and a valid token', (t) => {
-  const swarm = fakeSwarm()
+  const swarms = { app: fakeSwarm() }
 
-  t.exception(() => new PearMetrics({ swarm, token: APP_TOKEN }), /storage is required/)
-  t.exception(() => new PearMetrics({ swarm, storage: 'x' }), /token is required/)
-  t.exception(() => new PearMetrics({ swarm, storage: 'x', token: 'abc' }), /invalid token/)
+  t.exception(() => new PearMetrics({ swarms, token: APP_TOKEN }), /storage is required/)
+  t.exception(() => new PearMetrics({ swarms, storage: 'x' }), /token is required/)
+  t.exception(() => new PearMetrics({ swarms, storage: 'x', token: 'abc' }), /invalid token/)
 })
 
 test('log: starts with a join entry, then sealed samples', async (t) => {
@@ -261,12 +292,13 @@ test("send: the blind peer gets the log over the swarm's DHT node", async (t) =>
   const swarm = new Hyperswarm({ bootstrap })
   t.teardown(() => swarm.destroy(), { order: 0 })
 
-  const metrics = new PearMetrics({ ...opts, swarm })
+  const metrics = new PearMetrics({ ...opts, swarms: { app: swarm } })
   await metrics.enable()
   const key = metrics.key
-  await once(metrics, 'sample')
+  const [sample] = await once(metrics, 'sample')
 
   t.ok(await holds(t, blindPeer, key), 'join entry and a sample arrive')
+  t.is(sample.dht.app.sends, true, 'the sample says which node sends')
 
   await metrics.close()
   t.absent(swarm.dht.destroyed, "the app's DHT node stays open")
@@ -280,9 +312,10 @@ test('send: dht option, for a node that is not measured', async (t) => {
   const metrics = new PearMetrics({ ...opts, dht })
   await metrics.enable()
   const key = metrics.key
-  await once(metrics, 'sample')
+  const [sample] = await once(metrics, 'sample')
 
   t.ok(await holds(t, blindPeer, key), 'join entry and a sample arrive')
+  t.is(sample.dht.app.sends, false, 'the measured node does not send')
 
   await metrics.disable()
   t.absent(dht.destroyed, "the app's DHT node stays open")
@@ -345,7 +378,7 @@ async function waitUntil(fn, ms = 10000) {
 
 async function options(t, opts) {
   return {
-    swarm: fakeSwarm(),
+    swarms: { app: fakeSwarm() },
     interval: 10,
     storage: (await tmp(t)) + '/pear-metrics',
     token: APP_TOKEN,
@@ -365,20 +398,24 @@ async function readLog(storage, key) {
   return blocks
 }
 
-function fakeSwarm() {
+function fakeSwarm({ dht = fakeDHT() } = {}) {
   return {
     connections: new Set(),
     on() {},
     stats: { connects: { client: { attempted: 0, opened: 0 }, server: { opened: 0 } } },
-    dht: {
-      firewalled: true,
-      randomized: false,
-      host: '203.0.113.7',
-      port: 49737,
-      stats: {
-        punches: { consistent: 0, random: 0, open: 0 },
-        requests: { responses: 0, timeouts: 0 }
-      }
+    dht
+  }
+}
+
+function fakeDHT() {
+  return {
+    firewalled: true,
+    randomized: false,
+    host: '203.0.113.7',
+    port: 49737,
+    stats: {
+      punches: { consistent: 0, random: 0, open: 0 },
+      requests: { responses: 0, timeouts: 0 }
     }
   }
 }
