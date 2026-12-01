@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - 'main'
+  pull_request:
+    branches:
+      - 'main'
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: holepunchto/actions/bare-base@v1
+      - run: npm test
+      - run: npm run test:bare

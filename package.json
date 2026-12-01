@@ -1,0 +1,35 @@
+{
+  "name": "pear-metrics",
+  "version": "0.0.0",
+  "description": "Opt-in metrics for Pear apps",
+  "main": "index.js",
+  "scripts": {
+    "format": "prettier --write . && lunte --fix",
+    "lint": "prettier --check . && lunte",
+    "test": "npm run lint && brittle-node test.js",
+    "test:bare": "brittle-bare test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/probe-lab/pear-metrics.git"
+  },
+  "keywords": [
+    "pear",
+    "metrics"
+  ],
+  "author": "ProbeLab",
+  "license": "Apache-2.0",
+  "bugs": {
+    "url": "https://github.com/probe-lab/pear-metrics/issues"
+  },
+  "homepage": "https://github.com/probe-lab/pear-metrics#readme",
+  "files": [
+    "index.js"
+  ],
+  "devDependencies": {
+    "brittle": "^4.1.0",
+    "lunte": "^1.8.4",
+    "prettier": "^3.9.6",
+    "prettier-config-holepunch": "^2.0.0"
+  }
+}
