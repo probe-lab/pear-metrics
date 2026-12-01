@@ -1,5 +1,8 @@
 const { once } = require('events')
+const fs = require('fs')
 const test = require('brittle')
+const tmp = require('test-tmp')
+const Corestore = require('corestore')
 const b4a = require('b4a')
 const crypto = require('hypercore-crypto')
 const Hyperswarm = require('hyperswarm')
@@ -12,7 +15,7 @@ test('requires a swarm', (t) => {
 })
 
 test('is off until enabled, and off again after disable', async (t) => {
-  const metrics = new PearMetrics({ swarm: fakeSwarm(), interval: 10 })
+  const metrics = new PearMetrics(await options(t))
   let samples = 0
   metrics.on('sample', () => samples++)
 
@@ -30,7 +33,7 @@ test('is off until enabled, and off again after disable', async (t) => {
 
 test('counts only what happens after the opt-in', async (t) => {
   const swarm = fakeSwarm()
-  const metrics = new PearMetrics({ swarm, interval: 10 })
+  const metrics = new PearMetrics(await options(t, { swarm }))
   t.teardown(() => metrics.disable())
 
   swarm.stats.connects.client.attempted = 5
@@ -47,7 +50,7 @@ test('counts only what happens after the opt-in', async (t) => {
 })
 
 test('has only the listed fields', async (t) => {
-  const metrics = new PearMetrics({ swarm: fakeSwarm(), interval: 10 })
+  const metrics = new PearMetrics(await options(t))
   t.teardown(() => metrics.disable())
   await metrics.enable()
 
@@ -77,7 +80,7 @@ test('derives the NAT type', async (t) => {
   for (const [state, expected] of cases) {
     const swarm = fakeSwarm()
     Object.assign(swarm.dht, state)
-    const metrics = new PearMetrics({ swarm, interval: 10 })
+    const metrics = new PearMetrics(await options(t, { swarm }))
     await metrics.enable()
     const [sample] = await once(metrics, 'sample')
     await metrics.disable()
@@ -86,7 +89,7 @@ test('derives the NAT type', async (t) => {
 })
 
 test('measures a blocked event loop', async (t) => {
-  const metrics = new PearMetrics({ swarm: fakeSwarm(), interval: 300 })
+  const metrics = new PearMetrics(await options(t, { interval: 300 }))
   t.teardown(() => metrics.disable())
   await metrics.enable()
   const sample = once(metrics, 'sample')
@@ -105,8 +108,8 @@ test('counts real connections between two swarms', async (t) => {
   const testnet = await createTestnet(3, { teardown: t.teardown })
   const server = new Hyperswarm({ bootstrap: testnet.bootstrap })
   const client = new Hyperswarm({ bootstrap: testnet.bootstrap })
-  const serverMetrics = new PearMetrics({ swarm: server, interval: 100 })
-  const clientMetrics = new PearMetrics({ swarm: client, interval: 100 })
+  const serverMetrics = new PearMetrics(await options(t, { swarm: server, interval: 100 }))
+  const clientMetrics = new PearMetrics(await options(t, { swarm: client, interval: 100 }))
 
   t.teardown(
     async () => {
@@ -139,6 +142,136 @@ test('counts real connections between two swarms', async (t) => {
   t.ok(clientSample.requests.responses > 0)
   t.comment(JSON.stringify(clientSample))
 })
+
+test('requires storage and the app keys', (t) => {
+  const swarm = fakeSwarm()
+
+  t.exception(() => new PearMetrics({ swarm, ...APP }), /storage is required/)
+  t.exception(() => new PearMetrics({ swarm, storage: 'x' }), /app keys are required/)
+})
+
+test('log: starts with a join entry, then sealed samples', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+  t.is(metrics.key, null, 'no log before enable')
+
+  await metrics.enable()
+  const key = metrics.key
+  const [sample] = await once(metrics, 'sample')
+  await metrics.close()
+
+  const blocks = await readLog(metrics.storage, key)
+  const [join, first] = blocks.map((block) => entry.unseal(block, key, APP_COLLECTOR))
+
+  t.is(join.type, 'join')
+  t.ok(entry.verifyProof(join.proof, APP_PUBLIC_KEY, APP.referrer, key), 'valid proof')
+  t.alike(first, { type: 'sample', ...sample })
+  t.absent(
+    blocks.some((block) => b4a.toString(block).includes('natType')),
+    'no readable content'
+  )
+})
+
+test('log: an install keeps its log after a restart', async (t) => {
+  const opts = await options(t)
+
+  const before = new PearMetrics(opts)
+  await before.enable()
+  const first = before.key
+  await once(before, 'sample')
+  await before.close()
+
+  const after = new PearMetrics(opts)
+  await after.enable()
+  const second = after.key
+  await once(after, 'sample')
+  await after.close()
+
+  t.alike(second, first, 'same log')
+
+  const blocks = await readLog(opts.storage, second)
+  const types = blocks.map((block) => entry.unseal(block, second, APP_COLLECTOR).type)
+  t.is(types.filter((type) => type === 'join').length, 1, 'one join entry')
+  t.is(types[0], 'join', 'join entry first')
+})
+
+test('log: opt-out deletes the log, a new opt-in starts a new one', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+
+  await metrics.enable()
+  const first = metrics.key
+  await once(metrics, 'sample')
+  await metrics.disable()
+
+  t.absent(fs.existsSync(metrics.storage), 'storage deleted')
+  t.is(metrics.key, null)
+
+  await metrics.enable()
+  t.teardown(() => metrics.disable())
+  t.unlike(metrics.key, first, 'new log key')
+})
+
+test('log: opt-out deletes a log from an earlier run', async (t) => {
+  const opts = await options(t)
+
+  const before = new PearMetrics(opts)
+  await before.enable()
+  await before.close()
+  t.ok(fs.existsSync(opts.storage))
+
+  const after = new PearMetrics(opts)
+  await after.disable()
+
+  t.absent(fs.existsSync(opts.storage), 'storage deleted')
+})
+
+test('log: close writes a last sample', async (t) => {
+  const metrics = new PearMetrics(await options(t, { interval: 60_000 }))
+  const samples = []
+  metrics.on('sample', (sample) => samples.push(sample))
+
+  await metrics.enable()
+  const key = metrics.key
+  await metrics.close()
+
+  t.is(samples.length, 1, 'one sample, before the first interval ends')
+
+  const blocks = await readLog(metrics.storage, key)
+  t.is(blocks.length, 2, 'join entry and the last sample')
+  t.alike(entry.unseal(blocks[1], key, APP_COLLECTOR), { type: 'sample', ...samples[0] })
+})
+
+test('log: opt-out writes no last sample', async (t) => {
+  const metrics = new PearMetrics(await options(t, { interval: 60_000 }))
+  let samples = 0
+  metrics.on('sample', () => samples++)
+
+  await metrics.enable()
+  await metrics.disable()
+
+  t.is(samples, 0)
+})
+
+async function options(t, opts) {
+  return {
+    swarm: fakeSwarm(),
+    interval: 10,
+    storage: (await tmp(t)) + '/pear-metrics',
+    ...APP,
+    ...opts
+  }
+}
+
+async function readLog(storage, key) {
+  const store = new Corestore(storage)
+  const core = store.get({ key })
+  await core.ready()
+
+  const blocks = []
+  for (let i = 0; i < core.length; i++) blocks.push(await core.get(i))
+
+  await store.close()
+  return blocks
+}
 
 function fakeSwarm() {
   return {
@@ -279,4 +412,14 @@ function proofKeys() {
 
 function entryKeys() {
   return { log: crypto.randomBytes(32), collector: crypto.encryptionKeyPair() }
+}
+
+// What the app token will hold, and the collector's key pair
+const APP_SECRET = crypto.randomBytes(32)
+const APP_COLLECTOR = crypto.encryptionKeyPair()
+const APP_PUBLIC_KEY = crypto.keyPair(APP_SECRET).publicKey
+const APP = {
+  referrer: crypto.randomBytes(32),
+  appSecret: APP_SECRET,
+  collectorPublicKey: APP_COLLECTOR.publicKey
 }
