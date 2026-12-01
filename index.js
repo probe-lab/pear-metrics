@@ -1,6 +1,8 @@
 const { EventEmitter } = require('events')
 const fs = require('fs')
+const BlindPeering = require('blind-peering')
 const Corestore = require('corestore')
+const DHT = require('hyperdht')
 const crypto = require('hypercore-crypto')
 const HyperswarmStats = require('hyperswarm-stats')
 const safetyCatch = require('safety-catch')
@@ -10,19 +12,21 @@ const Token = require('./lib/token')
 const { readCounters, subtract, natType } = require('./lib/network')
 
 class PearMetrics extends EventEmitter {
-  constructor({ swarm, storage, token, interval = 60_000 } = {}) {
+  constructor({ swarm, storage, token, bootstrap, interval = 60_000 } = {}) {
     super()
 
     if (!swarm) throw new Error('swarm is required')
     if (!storage) throw new Error('storage is required')
     if (!token) throw new Error('token is required')
 
-    const { referrer, appSecret, collectorPublicKey } = Token.decode(token)
+    const { referrer, appSecret, collectorPublicKey, blindPeers } = Token.decode(token)
 
     this.swarm = swarm
     this.storage = storage
     this.referrer = referrer
     this.collectorPublicKey = collectorPublicKey
+    this.blindPeers = blindPeers
+    this.bootstrap = bootstrap
     this.interval = interval
 
     this._appKeyPair = crypto.keyPair(appSecret)
@@ -33,6 +37,11 @@ class PearMetrics extends EventEmitter {
     this._store = null
     this._log = null
     this._appending = Promise.resolve()
+
+    // Its own DHT node for sending, separate from the measured swarm. Null
+    // while closed, and when the token has no blind peers.
+    this.dht = null
+    this._blind = null
   }
 
   get enabled() {
@@ -50,6 +59,7 @@ class PearMetrics extends EventEmitter {
     if (this._store !== null) return
 
     await this._openLog()
+    this._send()
 
     // Created on the first opt-in and kept, because it adds a listener to the swarm
     if (this._stats === null) this._stats = new HyperswarmStats(this.swarm)
@@ -85,6 +95,13 @@ class PearMetrics extends EventEmitter {
 
     await this._appending
 
+    if (this._blind !== null) {
+      await this._blind.close()
+      await this.dht.destroy()
+      this._blind = null
+      this.dht = null
+    }
+
     if (this._store !== null) {
       await this._store.close()
       this._store = null
@@ -102,6 +119,18 @@ class PearMetrics extends EventEmitter {
       this._append({ type: 'join', proof })
       await this._appending
     }
+  }
+
+  // Keeps the log at the blind peers, filed under the referrer so the collector
+  // finds it. Runs in the background: the app does not wait for the network.
+  _send() {
+    if (this.blindPeers.length === 0) return
+
+    this.dht = new DHT({ bootstrap: this.bootstrap })
+    this._blind = new BlindPeering(this.dht, this._store, {
+      blindPeers: this.blindPeers.map((key) => ({ key }))
+    })
+    this._blind.addCoreBackground(this._log, { target: this.referrer, referrer: this.referrer })
   }
 
   _tick() {

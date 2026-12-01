@@ -3,6 +3,7 @@ const fs = require('fs')
 const test = require('brittle')
 const tmp = require('test-tmp')
 const Corestore = require('corestore')
+const BlindPeer = require('blind-peer')
 const z32 = require('z32')
 const b4a = require('b4a')
 const crypto = require('hypercore-crypto')
@@ -253,6 +254,61 @@ test('log: opt-out writes no last sample', async (t) => {
 
   t.is(samples, 0)
 })
+
+test('send: the blind peer gets the log', async (t) => {
+  const { blindPeer, opts } = await sendNetwork(t)
+  const metrics = new PearMetrics(opts)
+  t.teardown(() => metrics.close(), { order: -1 })
+
+  await metrics.enable()
+  const key = metrics.key
+  await once(metrics, 'sample')
+
+  const held = blindPeer.store.get({ key })
+  await held.ready()
+  t.teardown(() => held.close(), { order: -1 })
+
+  t.ok(await waitUntil(() => held.contiguousLength >= 2), 'join entry and a sample arrive')
+
+  const join = entry.unseal(await held.get(0), key, APP_COLLECTOR)
+  t.is(join.type, 'join', 'the collector can unseal what the blind peer holds')
+})
+
+test('send: no blind peers in the token, no network', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+  t.teardown(() => metrics.close())
+
+  await metrics.enable()
+
+  t.is(metrics.dht, null)
+})
+
+async function sendNetwork(t) {
+  const testnet = await createTestnet(3)
+  const blindPeer = new BlindPeer(await tmp(t), { bootstrap: testnet.bootstrap })
+  await blindPeer.listen()
+
+  t.teardown(
+    async () => {
+      await blindPeer.close()
+      await testnet.destroy()
+    },
+    { order: 1 }
+  )
+
+  const sendToken = token.encode({ ...APP, blindPeers: [blindPeer.publicKey] })
+  const opts = await options(t, { token: sendToken, bootstrap: testnet.bootstrap })
+  return { blindPeer, opts }
+}
+
+async function waitUntil(fn, ms = 10000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (await fn()) return true
+    await sleep(50)
+  }
+  return false
+}
 
 async function options(t, opts) {
   return {
