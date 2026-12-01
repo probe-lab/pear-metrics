@@ -6,17 +6,18 @@ const HyperswarmStats = require('hyperswarm-stats')
 const safetyCatch = require('safety-catch')
 const entry = require('./lib/entry')
 const LoopLag = require('./lib/loop-lag')
+const Token = require('./lib/token')
 const { readCounters, subtract, natType } = require('./lib/network')
 
 class PearMetrics extends EventEmitter {
-  constructor({ swarm, storage, referrer, appSecret, collectorPublicKey, interval = 60_000 } = {}) {
+  constructor({ swarm, storage, token, interval = 60_000 } = {}) {
     super()
 
     if (!swarm) throw new Error('swarm is required')
     if (!storage) throw new Error('storage is required')
-    if (!referrer || !appSecret || !collectorPublicKey) {
-      throw new Error('app keys are required: referrer, appSecret, collectorPublicKey')
-    }
+    if (!token) throw new Error('token is required')
+
+    const { referrer, appSecret, collectorPublicKey } = Token.decode(token)
 
     this.swarm = swarm
     this.storage = storage

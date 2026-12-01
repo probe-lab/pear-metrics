@@ -3,12 +3,14 @@ const fs = require('fs')
 const test = require('brittle')
 const tmp = require('test-tmp')
 const Corestore = require('corestore')
+const z32 = require('z32')
 const b4a = require('b4a')
 const crypto = require('hypercore-crypto')
 const Hyperswarm = require('hyperswarm')
 const createTestnet = require('hyperdht/testnet')
 const PearMetrics = require('.')
 const entry = require('./lib/entry')
+const token = require('./lib/token')
 
 test('requires a swarm', (t) => {
   t.exception(() => new PearMetrics(), /swarm is required/)
@@ -143,11 +145,12 @@ test('counts real connections between two swarms', async (t) => {
   t.comment(JSON.stringify(clientSample))
 })
 
-test('requires storage and the app keys', (t) => {
+test('requires storage and a valid token', (t) => {
   const swarm = fakeSwarm()
 
-  t.exception(() => new PearMetrics({ swarm, ...APP }), /storage is required/)
-  t.exception(() => new PearMetrics({ swarm, storage: 'x' }), /app keys are required/)
+  t.exception(() => new PearMetrics({ swarm, token: APP_TOKEN }), /storage is required/)
+  t.exception(() => new PearMetrics({ swarm, storage: 'x' }), /token is required/)
+  t.exception(() => new PearMetrics({ swarm, storage: 'x', token: 'abc' }), /invalid token/)
 })
 
 test('log: starts with a join entry, then sealed samples', async (t) => {
@@ -256,7 +259,7 @@ async function options(t, opts) {
     swarm: fakeSwarm(),
     interval: 10,
     storage: (await tmp(t)) + '/pear-metrics',
-    ...APP,
+    token: APP_TOKEN,
     ...opts
   }
 }
@@ -410,11 +413,68 @@ function proofKeys() {
   }
 }
 
+test('token: decodes to what was encoded', (t) => {
+  const fields = tokenFields()
+
+  t.alike(token.decode(token.encode(fields)), fields)
+})
+
+test('token: is one z32 string', (t) => {
+  t.ok(/^[ybndrfg8ejkmcpqxot1uwisza345h769]+$/.test(token.encode(tokenFields())))
+})
+
+test('token: the format does not change by accident', (t) => {
+  const fields = {
+    referrer: b4a.alloc(32, 1),
+    appSecret: b4a.alloc(32, 2),
+    collectorPublicKey: b4a.alloc(32, 3),
+    blindPeers: [b4a.alloc(32, 4)]
+  }
+
+  // version 1, the three keys, one blind peer: 130 bytes
+  t.is(
+    token.encode(fields),
+    'yryonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonycbogyadycbogyadycbogyadycbogyadycbogyadycbogyadycbonbyryonyebyryonyebyryonyebyryonyebyryonyebyryonyebyr'
+  )
+})
+
+test('token: rejects bad input', (t) => {
+  const good = token.encode(tokenFields())
+  const bytes = z32.decode(good)
+
+  const cases = [
+    ['bytes, not a string', bytes],
+    ['empty', ''],
+    ['not z32', '!' + good.slice(1)],
+    ['too short', z32.encode(bytes.subarray(0, bytes.byteLength - 1))],
+    ['extra bytes', z32.encode(b4a.concat([bytes, b4a.alloc(1)]))],
+    ['unknown version', z32.encode(b4a.concat([b4a.from([2]), bytes.subarray(1)]))]
+  ]
+
+  for (const [name, input] of cases) {
+    t.exception(() => token.decode(input), /invalid token/, name)
+  }
+})
+
+test('token: encode refuses keys of the wrong size', (t) => {
+  t.exception(() => token.encode({ ...tokenFields(), referrer: b4a.alloc(31) }))
+  t.exception(() => token.encode({ ...tokenFields(), blindPeers: [b4a.alloc(33)] }))
+})
+
+function tokenFields() {
+  return {
+    referrer: crypto.randomBytes(32),
+    appSecret: crypto.randomBytes(32),
+    collectorPublicKey: crypto.randomBytes(32),
+    blindPeers: [crypto.randomBytes(32), crypto.randomBytes(32)]
+  }
+}
+
 function entryKeys() {
   return { log: crypto.randomBytes(32), collector: crypto.encryptionKeyPair() }
 }
 
-// What the app token will hold, and the collector's key pair
+// What the app token holds, and the collector's key pair
 const APP_SECRET = crypto.randomBytes(32)
 const APP_COLLECTOR = crypto.encryptionKeyPair()
 const APP_PUBLIC_KEY = crypto.keyPair(APP_SECRET).publicKey
@@ -423,3 +483,4 @@ const APP = {
   appSecret: APP_SECRET,
   collectorPublicKey: APP_COLLECTOR.publicKey
 }
+const APP_TOKEN = token.encode({ ...APP, blindPeers: [] })
