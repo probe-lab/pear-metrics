@@ -1,8 +1,11 @@
 const { once } = require('events')
 const test = require('brittle')
+const b4a = require('b4a')
+const crypto = require('hypercore-crypto')
 const Hyperswarm = require('hyperswarm')
 const createTestnet = require('hyperdht/testnet')
 const PearMetrics = require('.')
+const entry = require('./lib/entry')
 
 test('requires a swarm', (t) => {
   t.exception(() => new PearMetrics(), /swarm is required/)
@@ -157,4 +160,123 @@ function fakeSwarm() {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+test('entry: the collector key unseals an entry', (t) => {
+  const { log, collector } = entryKeys()
+  const value = { type: 'sample', firewalled: true, natType: 'consistent' }
+
+  const sealed = entry.seal(value, log, collector.publicKey)
+
+  t.alike(entry.unseal(sealed, log, collector), value)
+  t.absent(b4a.toString(sealed).includes('consistent'), 'no readable content')
+})
+
+test('entry: a wrong key does not unseal an entry', (t) => {
+  const { log, collector } = entryKeys()
+  const sealed = entry.seal({ type: 'sample' }, log, collector.publicKey)
+
+  t.is(entry.unseal(sealed, log, crypto.encryptionKeyPair()), null)
+})
+
+test('entry: an entry copied into another log is rejected', (t) => {
+  const { log, collector } = entryKeys()
+  const sealed = entry.seal({ type: 'sample' }, log, collector.publicKey)
+
+  t.is(entry.unseal(sealed, crypto.randomBytes(32), collector), null)
+})
+
+test('entry: bad input returns null', (t) => {
+  const { log, collector } = entryKeys()
+  const hex = b4a.toString(log, 'hex')
+  const sealedText = (text) => crypto.encrypt(b4a.from(text), collector.publicKey)
+
+  const cases = [
+    ['null', null],
+    ['undefined', undefined],
+    ['a string', 'entry'],
+    ['a number', 42],
+    ['an object', { log: hex }],
+    ['empty bytes', b4a.alloc(0)],
+    ['random bytes', crypto.randomBytes(100)],
+    ['too large', b4a.alloc(entry.MAX_ENTRY_SIZE + 1)],
+    ['sealed text that is not JSON', sealedText('not json')],
+    ['sealed JSON null', sealedText('null')],
+    ['sealed JSON array', sealedText(`["${hex}"]`)],
+    ['sealed JSON number', sealedText('5')],
+    ['sealed JSON string', sealedText(`"${hex}"`)],
+    ['sealed object without log', sealedText('{"type":"sample"}')],
+    ['sealed object with a log that is not a string', sealedText('{"log":5}')]
+  ]
+
+  for (const [name, input] of cases) {
+    t.is(entry.unseal(input, log, collector), null, name)
+  }
+})
+
+test('entry: seal refuses values it cannot send', (t) => {
+  const { log, collector } = entryKeys()
+  const seal = (value) => () => entry.seal(value, log, collector.publicKey)
+
+  t.exception(seal(null), /must be an object/)
+  t.exception(seal([1, 2]), /must be an object/)
+  t.exception(seal({ log: 'other' }), /log is reserved/)
+  t.exception(seal({ text: 'x'.repeat(entry.MAX_ENTRY_SIZE) }), /too large/)
+})
+
+test('proof: the app key creates a proof the collector can check', (t) => {
+  const { app, referrer, log } = proofKeys()
+  const proof = entry.createProof(app, referrer, log)
+
+  t.is(typeof proof, 'string', 'fits in an entry')
+  t.ok(entry.verifyProof(proof, app.publicKey, referrer, log))
+})
+
+test('proof: a proof from a wrong secret is rejected', (t) => {
+  const { app, referrer, log } = proofKeys()
+  const proof = entry.createProof(crypto.keyPair(), referrer, log)
+
+  t.absent(entry.verifyProof(proof, app.publicKey, referrer, log))
+})
+
+test('proof: a proof copied to another log or app is rejected', (t) => {
+  const { app, referrer, log } = proofKeys()
+  const proof = entry.createProof(app, referrer, log)
+
+  t.absent(entry.verifyProof(proof, app.publicKey, referrer, crypto.randomBytes(32)), 'other log')
+  t.absent(entry.verifyProof(proof, app.publicKey, crypto.randomBytes(32), log), 'other app')
+})
+
+test('proof: bad input returns false', (t) => {
+  const { app, referrer, log } = proofKeys()
+  const proof = entry.createProof(app, referrer, log)
+
+  const cases = [
+    ['null', null],
+    ['undefined', undefined],
+    ['a number', 42],
+    ['an object', { proof }],
+    ['bytes', b4a.from(proof, 'hex')],
+    ['an empty string', ''],
+    ['not hex', 'z'.repeat(proof.length)],
+    ['too short', proof.slice(2)],
+    ['too long', proof + '00'],
+    ['upper case', proof.toUpperCase()]
+  ]
+
+  for (const [name, input] of cases) {
+    t.is(entry.verifyProof(input, app.publicKey, referrer, log), false, name)
+  }
+})
+
+function proofKeys() {
+  return {
+    app: crypto.keyPair(crypto.randomBytes(32)),
+    referrer: crypto.randomBytes(32),
+    log: crypto.randomBytes(32)
+  }
+}
+
+function entryKeys() {
+  return { log: crypto.randomBytes(32), collector: crypto.encryptionKeyPair() }
 }
