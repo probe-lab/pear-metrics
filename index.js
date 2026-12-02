@@ -5,16 +5,18 @@ const Corestore = require('corestore')
 const crypto = require('hypercore-crypto')
 const HyperswarmStats = require('hyperswarm-stats')
 const safetyCatch = require('safety-catch')
+const { platform } = require('which-runtime')
 const entry = require('./lib/entry')
 const LoopLag = require('./lib/loop-lag')
 const Token = require('./lib/token')
 const { readConnects, readDht, subtract, natType } = require('./lib/network')
 
 class PearMetrics extends EventEmitter {
-  constructor({ swarms, dht, storage, token, interval = 60_000 } = {}) {
+  constructor({ swarms, version, dht, storage, token, interval = 60_000 } = {}) {
     super()
 
     if (!swarms || Object.keys(swarms).length === 0) throw new Error('swarms is required')
+    if (!version) throw new Error('version is required')
     if (!storage) throw new Error('storage is required')
     if (!token) throw new Error('token is required')
 
@@ -22,6 +24,7 @@ class PearMetrics extends EventEmitter {
 
     // The swarms to measure, by name: { game: gameSwarm, updater: updaterSwarm }
     this.swarms = swarms
+    this.version = version // of the app
     // Reaches the blind peers. Owned by the app: never destroyed here. When it
     // is a measured node, its DHT requests show in the samples.
     this.dht = dht || Object.values(swarms)[0].dht
@@ -180,6 +183,8 @@ class PearMetrics extends EventEmitter {
 
     return {
       time: Date.now(),
+      version: this.version,
+      platform,
       process: 'worker',
       swarms,
       dht,

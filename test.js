@@ -88,7 +88,15 @@ test('has only the listed fields', async (t) => {
 
   const [sample] = await once(metrics, 'sample')
 
-  t.alike(Object.keys(sample).sort(), ['dht', 'loopLag', 'process', 'swarms', 'time'])
+  t.alike(Object.keys(sample).sort(), [
+    'dht',
+    'loopLag',
+    'platform',
+    'process',
+    'swarms',
+    'time',
+    'version'
+  ])
   t.alike(Object.keys(sample.swarms.app), ['connects'])
   t.alike(Object.keys(sample.dht.app).sort(), [
     'firewalled',
@@ -178,12 +186,27 @@ test('counts real connections between two swarms', async (t) => {
   t.comment(JSON.stringify(clientSample))
 })
 
-test('requires storage and a valid token', (t) => {
+test('samples carry the app version and the platform', async (t) => {
+  const metrics = new PearMetrics(await options(t, { version: '1.4.2' }))
+  t.teardown(() => metrics.disable())
+  await metrics.enable()
+
+  const [sample] = await once(metrics, 'sample')
+
+  t.is(sample.version, '1.4.2')
+  t.ok(['darwin', 'linux', 'win32', 'ios', 'android'].includes(sample.platform), sample.platform)
+})
+
+test('requires a version, storage and a valid token', (t) => {
   const swarms = { app: fakeSwarm() }
 
-  t.exception(() => new PearMetrics({ swarms, token: APP_TOKEN }), /storage is required/)
-  t.exception(() => new PearMetrics({ swarms, storage: 'x' }), /token is required/)
-  t.exception(() => new PearMetrics({ swarms, storage: 'x', token: 'abc' }), /invalid token/)
+  const version = '1.0.0'
+  const storage = 'x'
+
+  t.exception(() => new PearMetrics({ swarms, storage, token: APP_TOKEN }), /version is required/)
+  t.exception(() => new PearMetrics({ swarms, version, token: APP_TOKEN }), /storage is required/)
+  t.exception(() => new PearMetrics({ swarms, version, storage }), /token is required/)
+  t.exception(() => new PearMetrics({ swarms, version, storage, token: 'abc' }), /invalid token/)
 })
 
 test('log: starts with a join entry, then sealed samples', async (t) => {
@@ -379,6 +402,7 @@ async function waitUntil(fn, ms = 10000) {
 async function options(t, opts) {
   return {
     swarms: { app: fakeSwarm() },
+    version: '1.0.0',
     interval: 10,
     storage: (await tmp(t)) + '/pear-metrics',
     token: APP_TOKEN,

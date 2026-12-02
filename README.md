@@ -15,6 +15,7 @@ const updaterSwarm = new Hyperswarm()
 
 const metrics = new PearMetrics({
   swarms: { game: gameSwarm, updater: updaterSwarm }, // the swarms to measure, by name
+  version: '1.0.0', // the app's version
   dht: updaterSwarm.dht, // the DHT node that sends; default: the first swarm's
   storage: './pear-metrics', // where the log is stored
   token: APP_TOKEN // from pear-metrics-collector --init
@@ -34,6 +35,8 @@ Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its 
 | Field                    | Content                                                                  |
 | ------------------------ | ------------------------------------------------------------------------ |
 | `time`                   | Time of the sample, in milliseconds                                      |
+| `version`                | The app's version                                                        |
+| `platform`               | Operating system, such as `darwin`, `linux`, `win32`, `ios` or `android` |
 | `process`                | Process type, `worker` for now                                           |
 | `swarms.<name>.connects` | Outgoing connections attempted and opened, incoming connections opened   |
 | `dht.<name>.firewalled`  | The DHT node's firewalled flag                                           |
