@@ -54,6 +54,35 @@ test('counts only what happens after the opt-in', async (t) => {
   t.is(sample.dht.app.punches.random, 1)
 })
 
+test('counters are totals since start', async (t) => {
+  const swarm = fakeSwarm()
+  const opts = await options(t, { swarms: { app: swarm } })
+  const metrics = new PearMetrics(opts)
+
+  const before = Date.now()
+  await metrics.enable()
+  swarm.stats.connects.client.opened += 2
+  const [first] = await once(metrics, 'sample')
+  swarm.stats.connects.client.opened += 1
+  const [second] = await once(metrics, 'sample')
+  await metrics.close()
+
+  t.is(first.swarms.app.connects.client.opened, 2)
+  t.is(second.swarms.app.connects.client.opened, 3)
+  t.ok(first.start >= before && first.start <= first.time, 'time of the opt-in')
+  t.is(second.start, first.start)
+
+  await sleep(5)
+  const restarted = new PearMetrics(opts)
+  t.teardown(() => restarted.disable())
+  await restarted.enable()
+  swarm.stats.connects.client.opened += 4
+  const [third] = await once(restarted, 'sample')
+
+  t.is(third.swarms.app.connects.client.opened, 4, 'from 0 after a restart')
+  t.ok(third.start > second.start, 'with a new start')
+})
+
 test('measures each named swarm, and a shared DHT node once', async (t) => {
   const game = fakeSwarm()
   const updater = fakeSwarm()
@@ -93,6 +122,7 @@ test('has only the listed fields', async (t) => {
     'loopLag',
     'platform',
     'process',
+    'start',
     'swarms',
     'time',
     'version'

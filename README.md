@@ -37,6 +37,7 @@ Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its 
 | Field                    | Content                                                                  |
 | ------------------------ | ------------------------------------------------------------------------ |
 | `time`                   | Time of the sample, in milliseconds                                      |
+| `start`                  | Time when the counters started at 0, in milliseconds                     |
 | `version`                | The app's version                                                        |
 | `platform`               | Operating system, such as `darwin`, `linux`, `win32`, `ios` or `android` |
 | `process`                | Process type, `worker` for now                                           |
@@ -50,7 +51,7 @@ Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its 
 
 `swarms` has one entry per swarm. `dht` has one entry per DHT node, under the name of the first swarm that uses it, so a node that two swarms share is counted once.
 
-`connects`, `punches` and `requests` are totals since `enable()`. A connection that starts before `enable()` and opens after it adds to `opened` only.
+`connects`, `punches` and `requests` are totals since `start`, which is the time of `enable()`. A connection that starts before `enable()` and opens after it adds to `opened` only.
 
 There is no count of incoming connection attempts or of successful holepunches.
 

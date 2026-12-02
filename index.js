@@ -48,6 +48,7 @@ class PearMetrics extends EventEmitter {
       if (!this._nodes.has(swarm.dht)) this._nodes.set(swarm.dht, name)
     }
     this._baseline = null
+    this._start = 0
     this._loopLag = new LoopLag()
     this._timer = null
     this._store = null
@@ -83,6 +84,7 @@ class PearMetrics extends EventEmitter {
 
     // Activity from before the opt-in is never reported
     this._baseline = this._readCounters()
+    this._start = Date.now()
     this._loopLag.start()
     this._timer = setInterval(() => this._tick(), this.interval)
   }
@@ -188,6 +190,7 @@ class PearMetrics extends EventEmitter {
 
     return {
       time: Date.now(),
+      start: this._start,
       version: this.version,
       platform,
       process: 'worker',
