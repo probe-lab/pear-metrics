@@ -209,6 +209,20 @@ test('requires a version, storage and a valid token', (t) => {
   t.exception(() => new PearMetrics({ swarms, version, storage, token: 'abc' }), /invalid token/)
 })
 
+test('refuses names that the collector would ignore', (t) => {
+  const opts = { swarms: { app: fakeSwarm() }, version: '1.0.0', storage: 'x', token: APP_TOKEN }
+
+  for (const version of ['1.0.0-rc.1+build_2', 'v1']) {
+    t.execution(() => new PearMetrics({ ...opts, version }), version)
+  }
+  for (const version of ['1/2', '1 0', '../x', '-1', 'x'.repeat(33), 100]) {
+    t.exception(() => new PearMetrics({ ...opts, version }), /invalid version/)
+  }
+  for (const name of ['a/b', '', '__proto__x']) {
+    t.exception(() => new PearMetrics({ ...opts, swarms: { [name]: fakeSwarm() } }), /swarm name/)
+  }
+})
+
 test('log: starts with a join entry, then sealed samples', async (t) => {
   const metrics = new PearMetrics(await options(t))
   t.is(metrics.key, null, 'no log before enable')

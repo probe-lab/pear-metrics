@@ -28,6 +28,8 @@ await metrics.disable() // after the user opts out: deletes the log
 await metrics.close() // when the app shuts down, before the swarms are destroyed
 ```
 
+The version and the swarm names are up to 32 letters, digits or `. _ + -`, and start with a letter or a digit.
+
 Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes. The DHT requests for sending show in the samples of the node that sends.
 
 ## Sample

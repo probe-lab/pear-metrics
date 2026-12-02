@@ -7,6 +7,7 @@ const HyperswarmStats = require('hyperswarm-stats')
 const safetyCatch = require('safety-catch')
 const { platform } = require('which-runtime')
 const entry = require('./lib/entry')
+const isName = require('./lib/name')
 const LoopLag = require('./lib/loop-lag')
 const Token = require('./lib/token')
 const { readConnects, readDht, subtract, natType } = require('./lib/network')
@@ -17,6 +18,10 @@ class PearMetrics extends EventEmitter {
 
     if (!swarms || Object.keys(swarms).length === 0) throw new Error('swarms is required')
     if (!version) throw new Error('version is required')
+    if (!isName(version)) throw new Error('invalid version')
+    for (const name of Object.keys(swarms)) {
+      if (!isName(name)) throw new Error('invalid swarm name: ' + name)
+    }
     if (!storage) throw new Error('storage is required')
     if (!token) throw new Error('token is required')
 
