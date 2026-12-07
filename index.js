@@ -18,8 +18,8 @@ const { readConnects, readDht, subtract, natType } = require('./lib/network')
 // The most collectors that an install connects to
 const COLLECTORS = 3
 
-// Time before the next lookup after a connection to a collector closed, in ms.
-// The last one repeats.
+// Times before the next lookups after a connection to a collector closed, in
+// ms. After the last one, only the lookup on the timer is left.
 const BACKOFF = [1000, 2000, 5000, 15_000, 30_000, 60_000]
 
 // A connection that stayed open for this long was a good one: the next wait
@@ -86,8 +86,14 @@ class PearMetrics extends EventEmitter {
     this._lookupTimer = null
     this._query = null
     this._collectors = new Map() // the connections, by collector key
-    this._timers = new Set()
-    this._tries = 0 // connections in a row that did not hold
+    this._retryTimer = null
+    this._tries = 0 // waits of BACKOFF that are used up
+    // The node resumes after a suspend: the lookups start again from the
+    // first wait. A lookup from before the suspend would block them.
+    this._onresume = () => {
+      if (this._query !== null) this._query.destroy()
+      this._retry(true)
+    }
     this._blind = null
   }
 
@@ -150,8 +156,10 @@ class PearMetrics extends EventEmitter {
 
     if (this._wakeup !== null) {
       clearInterval(this._lookupTimer)
-      for (const timer of this._timers) clearTimeout(timer)
-      this._timers.clear()
+      this.dht.off('resume', this._onresume)
+      clearTimeout(this._retryTimer)
+      this._retryTimer = null
+      this._tries = 0
       if (this._query !== null) this._query.destroy()
       this._query = null
       for (const socket of this._collectors.values()) socket.destroy()
@@ -198,6 +206,7 @@ class PearMetrics extends EventEmitter {
     })
     this._lookup()
     this._lookupTimer = setInterval(() => this._lookup(), this.lookupInterval)
+    this.dht.on('resume', this._onresume)
 
     if (this.blindPeers.length === 0) return
 
@@ -209,7 +218,7 @@ class PearMetrics extends EventEmitter {
 
   // Connects to the collectors on the topic, until there are three
   _lookup() {
-    if (this._collectors.size >= COLLECTORS || this.dht.destroyed) return
+    if (this._collectors.size >= COLLECTORS || this.dht.destroyed || this.dht.suspended) return
     if (this._query !== null && !this._query.destroyed) return // one at a time
 
     this._query = this.dht.lookup(topic(this.referrer))
@@ -242,19 +251,32 @@ class PearMetrics extends EventEmitter {
       if (this._wakeup !== wakeup) return // closed by _stop()
       this._collectors.delete(id)
 
-      if (openedAt > 0 && Date.now() - openedAt >= STABLE) this._tries = 0
-      const wait = BACKOFF[Math.min(this._tries++, BACKOFF.length - 1)]
-
-      // Not all installs at the same time, after a collector was away
-      const timer = setTimeout(
-        () => {
-          this._timers.delete(timer)
-          this._lookup()
-        },
-        wait + Math.random() * 0.5 * wait
-      )
-      this._timers.add(timer)
+      this._retry(openedAt > 0 && Date.now() - openedAt >= STABLE)
     })
+  }
+
+  // Looks up the topic after each wait that is left, also when a lookup
+  // finds no collector, while there are fewer than three connections.
+  // `restart` starts again from the first wait.
+  _retry(restart) {
+    if (restart) {
+      clearTimeout(this._retryTimer)
+      this._retryTimer = null
+      this._tries = 0
+    }
+    if (this._retryTimer !== null || this._tries === BACKOFF.length) return
+
+    const wait = BACKOFF[this._tries++]
+
+    // Not all installs at the same time, after a collector was away
+    this._retryTimer = setTimeout(
+      () => {
+        this._retryTimer = null
+        this._lookup()
+        if (this._collectors.size < COLLECTORS) this._retry(false)
+      },
+      wait + Math.random() * 0.5 * wait
+    )
   }
 
   _tick() {

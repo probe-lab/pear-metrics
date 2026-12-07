@@ -36,7 +36,7 @@ Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its 
 
 The app's collectors announce themselves on a DHT topic that is made from the app token. On `enable()`, pear-metrics looks up the topic on the DHT node that sends, connects to the collectors it finds, three at most, and gives each one its log. The app's swarms do not get these connections.
 
-After a connection closes, pear-metrics looks up the topic again, with a wait that grows from 1 second to 60 seconds. While it has fewer than three connections, it also looks up the topic each 5 minutes. A collector that starts again has a new key, and an install finds it with one of these lookups.
+After a connection closes, and after the DHT node resumes from a suspend, pear-metrics looks up the topic again up to six times, with waits that grow from 1 second to 60 seconds. While it has fewer than three connections, it also looks up the topic each 5 minutes. A collector that starts again has a new key, and an install finds it with one of these lookups.
 
 If the app token lists blind peers, pear-metrics also puts the log there. The two paths run at the same time.
 

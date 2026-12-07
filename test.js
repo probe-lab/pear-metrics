@@ -1,4 +1,4 @@
-const { once } = require('events')
+const { EventEmitter, once } = require('events')
 const fs = require('fs')
 const test = require('brittle')
 const tmp = require('test-tmp')
@@ -608,18 +608,69 @@ test('send: a collector starts again with a new key, the install finds it', asyn
   const dht = new DHT({ bootstrap })
   t.teardown(() => dht.destroy(), { order: 0 })
 
-  const metrics = new PearMetrics({ ...opts, dht, lookupInterval: 500 })
+  const metrics = new PearMetrics({ ...opts, dht })
   await metrics.enable()
   const key = metrics.key
 
   t.ok(await holds(t, collectors[0], key), 'the collector gets the log')
   await collectors[0].swarm.destroy()
 
-  // Starts after the lookup that follows the closed connection
+  // Starts after the first lookup that follows the closed connection, which
+  // finds no collector. The lookup on the timer is 5 minutes away.
   await sleep(2000)
   const restarted = await fakeCollector(t, bootstrap)
 
   t.ok(await holds(t, restarted, key), 'the new collector gets the log')
+
+  await metrics.close()
+})
+
+test('send: after a suspend and a resume of the DHT node, the install connects again', async (t) => {
+  const { bootstrap, collectors, opts } = await collectorNetwork(t, 1)
+  const dht = new DHT({ bootstrap })
+  t.teardown(() => dht.destroy(), { order: 0 })
+
+  const lookup = dht.lookup.bind(dht)
+  let lookups = 0
+  dht.lookup = (target) => {
+    lookups++
+    return lookup(target)
+  }
+
+  const metrics = new PearMetrics({ ...opts, dht })
+  await metrics.enable()
+  await waitUntil(() => connected(collectors).length === 1)
+  await dht.suspend()
+
+  t.ok(await waitUntil(() => connected(collectors).length === 0), 'suspend closes the connection')
+
+  // Longer than the wait after a closed connection
+  const before = lookups
+  await sleep(2000)
+  t.is(lookups, before, 'no lookup on a suspended node')
+
+  // The lookup on the timer is 5 minutes away
+  await dht.resume()
+  t.ok(await waitUntil(() => connected(collectors).length === 1), 'connected again')
+
+  await metrics.close()
+})
+
+test('send: after a resume of the DHT node, the install looks up the topic again', async (t) => {
+  const { bootstrap, opts } = await collectorNetwork(t, 0)
+  const dht = new DHT({ bootstrap })
+  t.teardown(() => dht.destroy(), { order: 0 })
+
+  const metrics = new PearMetrics({ ...opts, dht })
+  await metrics.enable()
+  const key = metrics.key
+
+  // No connection closes, and the lookup on the timer is 5 minutes away
+  await dht.suspend()
+  const collector = await fakeCollector(t, bootstrap)
+  await dht.resume()
+
+  t.ok(await holds(t, collector, key), 'the collector gets the log')
 
   await metrics.close()
 })
@@ -676,6 +727,8 @@ test('send: one lookup at a time, and close stops it', async (t) => {
     }
   }
   const dht = {
+    on() {},
+    off() {},
     lookup() {
       lookups++
       return query
@@ -689,6 +742,33 @@ test('send: one lookup at a time, and close stops it', async (t) => {
 
   t.is(lookups, 1, 'no second lookup while the first runs')
   t.is(destroyed, 1, 'close stops the lookup')
+})
+
+test('send: a resume stops a lookup that is open, and close removes the listener', async (t) => {
+  let lookups = 0
+  const dht = new EventEmitter()
+  dht.lookup = () => {
+    lookups++
+    const query = {
+      destroyed: false,
+      on() {},
+      destroy() {
+        query.destroyed = true
+      }
+    }
+    return query
+  }
+  const metrics = new PearMetrics(await options(t, { dht, offline: false }))
+
+  await metrics.enable()
+  dht.emit('resume')
+
+  // Longer than the first wait
+  await sleep(1600)
+  t.is(lookups, 2, 'the lookup after the resume runs')
+
+  await metrics.close()
+  t.is(dht.listenerCount('resume'), 0)
 })
 
 test('send: no error when the app destroys the DHT node before close', async (t) => {
