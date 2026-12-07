@@ -1,19 +1,42 @@
 const { EventEmitter } = require('events')
 const fs = require('fs')
+const b4a = require('b4a')
 const BlindPeering = require('blind-peering')
 const Corestore = require('corestore')
 const crypto = require('hypercore-crypto')
 const HyperswarmStats = require('hyperswarm-stats')
+const Wakeup = require('protomux-wakeup')
 const safetyCatch = require('safety-catch')
 const { platform } = require('which-runtime')
 const entry = require('./lib/entry')
 const isName = require('./lib/name')
 const LoopLag = require('./lib/loop-lag')
 const Token = require('./lib/token')
+const topic = require('./lib/topic')
 const { readConnects, readDht, subtract, natType } = require('./lib/network')
 
+// The most collectors that an install connects to
+const COLLECTORS = 3
+
+// Time before the next lookup after a connection to a collector closed, in ms.
+// The last one repeats.
+const BACKOFF = [1000, 2000, 5000, 15_000, 30_000, 60_000]
+
+// A connection that stayed open for this long was a good one: the next wait
+// is the first one again
+const STABLE = 10_000
+
 class PearMetrics extends EventEmitter {
-  constructor({ swarms, version, dht, storage, token, interval = 60_000 } = {}) {
+  constructor({
+    swarms,
+    version,
+    dht,
+    storage,
+    token,
+    interval = 60_000,
+    lookupInterval = 5 * 60_000,
+    offline = false
+  } = {}) {
     super()
 
     if (!swarms || Object.keys(swarms).length === 0) throw new Error('swarms is required')
@@ -30,14 +53,19 @@ class PearMetrics extends EventEmitter {
     // The swarms to measure, by name: { game: gameSwarm, updater: updaterSwarm }
     this.swarms = swarms
     this.version = version // of the app
-    // Reaches the blind peers. Owned by the app: never destroyed here. When it
-    // is a measured node, its DHT requests show in the samples.
+    // Reaches the collectors and the blind peers. Owned by the app: never
+    // destroyed here. When it is a measured node, its DHT requests show in the
+    // samples.
     this.dht = dht || Object.values(swarms)[0].dht
     this.storage = storage
     this.referrer = referrer
     this.collectorPublicKey = collectorPublicKey
     this.blindPeers = blindPeers
     this.interval = interval
+    // Time between lookups of the topic, while there are fewer than three
+    // connections to collectors
+    this.lookupInterval = lookupInterval
+    this.offline = offline // for tests: the log stays on the device
 
     this._appKeyPair = crypto.keyPair(appSecret)
     this._stats = null
@@ -54,6 +82,12 @@ class PearMetrics extends EventEmitter {
     this._store = null
     this._log = null
     this._appending = Promise.resolve()
+    this._wakeup = null
+    this._lookupTimer = null
+    this._query = null
+    this._collectors = new Map() // the connections, by collector key
+    this._timers = new Set()
+    this._tries = 0 // connections in a row that did not hold
     this._blind = null
   }
 
@@ -114,6 +148,18 @@ class PearMetrics extends EventEmitter {
 
     await this._appending
 
+    if (this._wakeup !== null) {
+      clearInterval(this._lookupTimer)
+      for (const timer of this._timers) clearTimeout(timer)
+      this._timers.clear()
+      if (this._query !== null) this._query.destroy()
+      this._query = null
+      for (const socket of this._collectors.values()) socket.destroy()
+      this._collectors.clear()
+      this._wakeup.destroy()
+      this._wakeup = null
+    }
+
     if (this._blind !== null) {
       await this._blind.close()
       this._blind = null
@@ -138,15 +184,77 @@ class PearMetrics extends EventEmitter {
     }
   }
 
-  // Keeps the log at the blind peers, filed under the referrer so the collector
-  // finds it. Runs in the background: the app does not wait for the network.
+  // Gives the log to the collectors on the topic of the app, and keeps it at
+  // the blind peers, filed under the referrer so the collector finds it. Runs
+  // in the background: the app does not wait for the network.
   _send() {
+    if (this.offline) return
+
+    // Names the log to each collector: a collector takes no log without it
+    this._wakeup = new Wakeup()
+    this._wakeup.session(this.referrer, {
+      onpeeractive: (peer, session) =>
+        session.announce(peer, [{ key: this._log.key, length: this._log.length }])
+    })
+    this._lookup()
+    this._lookupTimer = setInterval(() => this._lookup(), this.lookupInterval)
+
     if (this.blindPeers.length === 0) return
 
     this._blind = new BlindPeering(this.dht, this._store, {
       blindPeers: this.blindPeers.map((key) => ({ key }))
     })
     this._blind.addCoreBackground(this._log, { target: this.referrer, referrer: this.referrer })
+  }
+
+  // Connects to the collectors on the topic, until there are three
+  _lookup() {
+    if (this._collectors.size >= COLLECTORS || this.dht.destroyed) return
+    if (this._query !== null && !this._query.destroyed) return // one at a time
+
+    this._query = this.dht.lookup(topic(this.referrer))
+    this._query.on('error', safetyCatch)
+    this._query.on('data', ({ peers }) => {
+      for (const { publicKey } of peers) this._connect(publicKey)
+    })
+  }
+
+  // One connection for each collector key. After it closes, the topic is
+  // looked up again: a collector has a new key after a restart.
+  _connect(key) {
+    const id = b4a.toString(key, 'hex')
+    if (this._collectors.size >= COLLECTORS || this._collectors.has(id)) return
+    if (b4a.equals(key, this.dht.defaultKeyPair.publicKey)) return // this install
+
+    const socket = this.dht.connect(key)
+    const wakeup = this._wakeup
+    let openedAt = 0
+
+    this._collectors.set(id, socket)
+    this._store.replicate(socket)
+    this._wakeup.addStream(socket)
+
+    socket.on('error', safetyCatch)
+    socket.on('open', () => {
+      openedAt = Date.now()
+    })
+    socket.on('close', () => {
+      if (this._wakeup !== wakeup) return // closed by _stop()
+      this._collectors.delete(id)
+
+      if (openedAt > 0 && Date.now() - openedAt >= STABLE) this._tries = 0
+      const wait = BACKOFF[Math.min(this._tries++, BACKOFF.length - 1)]
+
+      // Not all installs at the same time, after a collector was away
+      const timer = setTimeout(
+        () => {
+          this._timers.delete(timer)
+          this._lookup()
+        },
+        wait + Math.random() * 0.5 * wait
+      )
+      this._timers.add(timer)
+    })
   }
 
   _tick() {
@@ -183,7 +291,7 @@ class PearMetrics extends EventEmitter {
       dht[name] = {
         firewalled: node.firewalled,
         natType: natType(node),
-        sends: this._blind !== null && node === this.dht,
+        sends: this._wakeup !== null && node === this.dht,
         ...dht[name]
       }
     }

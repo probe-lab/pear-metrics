@@ -2,7 +2,7 @@
 
 Opt-in metrics for Pear apps.
 
-This package is in early development. After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, and sends the log to the blind peers in the app token. By default the samples are sealed so that only the app's collector can read them.
+This package is in early development. After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, and sends the log to the app's collectors. If the app token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
 
 ## Usage
 
@@ -30,7 +30,17 @@ await metrics.close() // when the app shuts down, before the swarms are destroye
 
 The version and the swarm names are up to 32 letters, digits or `. _ + -`, and start with a letter or a digit.
 
-Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes. The DHT requests for sending show in the samples of the node that sends.
+Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes.
+
+## Sending
+
+The app's collectors announce themselves on a DHT topic that is made from the app token. On `enable()`, pear-metrics looks up the topic on the DHT node that sends, connects to the collectors it finds, three at most, and gives each one its log. The app's swarms do not get these connections.
+
+After a connection closes, pear-metrics looks up the topic again, with a wait that grows from 1 second to 60 seconds. While it has fewer than three connections, it also looks up the topic each 5 minutes. A collector that starts again has a new key, and an install finds it with one of these lookups.
+
+If the app token lists blind peers, pear-metrics also puts the log there. The two paths run at the same time.
+
+The lookups and the connections add to the `requests` counters of the node that sends. Each connection to a collector or a blind peer outside the local network adds one to its `punches` counters. The `sends` field of a sample marks this node.
 
 ## Scenarios
 
@@ -57,7 +67,7 @@ A change of scenario needs a new app token, and so a new release of the app. Sam
 | `swarms.<name>.connects` | Outgoing connections attempted and opened, incoming connections opened   |
 | `dht.<name>.firewalled`  | The DHT node's firewalled flag                                           |
 | `dht.<name>.natType`     | `open`, `consistent`, `random` or `unknown`, derived from the DHT node   |
-| `dht.<name>.sends`       | `true` for the node that sends the log to the blind peers                |
+| `dht.<name>.sends`       | `true` for the node that sends the log                                   |
 | `dht.<name>.punches`     | Holepunch attempts: `consistent`, `random`, `open`                       |
 | `dht.<name>.requests`    | DHT request `responses` and `timeouts`                                   |
 | `loopLag`                | Event loop lag `p50` and `p99` in milliseconds since the previous sample |
