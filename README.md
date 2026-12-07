@@ -2,7 +2,7 @@
 
 Opt-in metrics for Pear apps.
 
-This package is in early development. After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, sealed so that only the app's collector can read it, and sends the log to the blind peers in the app token.
+This package is in early development. After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, and sends the log to the blind peers in the app token. By default the samples are sealed so that only the app's collector can read them.
 
 ## Usage
 
@@ -31,6 +31,19 @@ await metrics.close() // when the app shuts down, before the swarms are destroye
 The version and the swarm names are up to 32 letters, digits or `. _ + -`, and start with a letter or a digit.
 
 Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes. The DHT requests for sending show in the samples of the node that sends.
+
+## Scenarios
+
+The app token sets one of two scenarios. You select it when you create the token with `pear-metrics-collector --init`.
+
+|                          | Sealed (default)            | Public                      |
+| ------------------------ | --------------------------- | --------------------------- |
+| Samples in the log       | Sealed to the collector key | Plain                       |
+| Who can read the samples | The app's collector         | Everyone with the app token |
+
+The app token is in each copy of the app. In the public scenario, tell your users before they opt in that everyone with the app token can read the samples of their install, and count totals from the samples of all installs.
+
+A change of scenario needs a new app token, and so a new release of the app. Samples that were public stay public.
 
 ## Sample
 

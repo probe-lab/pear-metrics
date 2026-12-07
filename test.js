@@ -274,6 +274,22 @@ test('log: starts with a join entry, then sealed samples', async (t) => {
   )
 })
 
+test('log: with a public token, the entries are plain', async (t) => {
+  const metrics = new PearMetrics(await options(t, { token: PUBLIC_TOKEN }))
+
+  await metrics.enable()
+  const key = metrics.key
+  const [sample] = await once(metrics, 'sample')
+  await metrics.close()
+
+  const blocks = await readLog(metrics.storage, key)
+  const [join, first] = blocks.map((block) => JSON.parse(b4a.toString(block)))
+
+  t.is(join.type, 'join')
+  t.ok(entry.verifyProof(join.proof, APP_PUBLIC_KEY, APP.referrer, key), 'valid proof')
+  t.alike(first, { type: 'sample', ...sample, log: b4a.toString(key, 'hex') })
+})
+
 test('log: an install keeps its log after a restart', async (t) => {
   const opts = await options(t)
 
@@ -516,6 +532,32 @@ test('entry: an entry copied into another log is rejected', (t) => {
   t.is(entry.unseal(sealed, crypto.randomBytes(32), collector), null)
 })
 
+test('entry: without a collector key, an entry is plain', (t) => {
+  const { log } = entryKeys()
+  const value = { type: 'sample', firewalled: true, natType: 'consistent' }
+
+  const plain = entry.seal(value, log, null)
+
+  t.alike(JSON.parse(b4a.toString(plain)), { ...value, log: b4a.toString(log, 'hex') })
+})
+
+test('entry: a plain entry copied into another log is rejected', (t) => {
+  const { log } = entryKeys()
+  const plain = entry.seal({ type: 'sample' }, log, null)
+
+  t.alike(entry.unseal(plain, log, null), { type: 'sample' })
+  t.is(entry.unseal(plain, crypto.randomBytes(32), null), null)
+})
+
+test('entry: an entry of the wrong kind is rejected', (t) => {
+  const { log, collector } = entryKeys()
+  const sealed = entry.seal({ type: 'sample' }, log, collector.publicKey)
+  const plain = entry.seal({ type: 'sample' }, log, null)
+
+  t.is(entry.unseal(sealed, log, null), null, 'sealed, read as plain')
+  t.is(entry.unseal(plain, log, collector), null, 'plain, read as sealed')
+})
+
 test('entry: bad input returns null', (t) => {
   const { log, collector } = entryKeys()
   const hex = b4a.toString(log, 'hex')
@@ -607,10 +649,14 @@ function proofKeys() {
   }
 }
 
-test('token: decodes to what was encoded', (t) => {
-  const fields = tokenFields()
+test('token: decodes to what was encoded, sealed and public', (t) => {
+  for (const count of [0, 1, 3]) {
+    const sealed = tokenFields(count)
+    const open = { ...tokenFields(count), collectorPublicKey: null }
 
-  t.alike(token.decode(token.encode(fields)), fields)
+    t.alike(token.decode(token.encode(sealed)), sealed, `sealed, ${count} blind peers`)
+    t.alike(token.decode(token.encode(open)), open, `public, ${count} blind peers`)
+  }
 })
 
 test('token: is one z32 string', (t) => {
@@ -625,11 +671,31 @@ test('token: the format does not change by accident', (t) => {
     blindPeers: [b4a.alloc(32, 4)]
   }
 
-  // version 1, the three keys, one blind peer: 130 bytes
+  // version 2, two keys, flags 1, the collector key, one blind peer: 131 bytes
   t.is(
     token.encode(fields),
-    'yryonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonycbogyadycbogyadycbogyadycbogyadycbogyadycbogyadycbonbyryonyebyryonyebyryonyebyryonyebyryonyebyryonyebyr'
+    'yeyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyrbogyadycbogyadycbogyadycbogyadycbogyadycbogyadycbogyeryonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryo'
   )
+
+  // version 2, two keys, flags 0, one blind peer: 99 bytes
+  t.is(
+    token.encode({ ...fields, collectorPublicKey: null }),
+    'yeyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyyyoebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyeby'
+  )
+})
+
+test('token: refuses version 1', (t) => {
+  const { referrer, appSecret, collectorPublicKey, blindPeers } = tokenFields(1)
+  const bytes = [
+    b4a.from([1]),
+    referrer,
+    appSecret,
+    collectorPublicKey,
+    b4a.from([1]),
+    ...blindPeers
+  ]
+
+  t.exception(() => token.decode(z32.encode(b4a.concat(bytes))), /unknown version/)
 })
 
 test('token: rejects bad input', (t) => {
@@ -642,7 +708,7 @@ test('token: rejects bad input', (t) => {
     ['not z32', '!' + good.slice(1)],
     ['too short', z32.encode(bytes.subarray(0, bytes.byteLength - 1))],
     ['extra bytes', z32.encode(b4a.concat([bytes, b4a.alloc(1)]))],
-    ['unknown version', z32.encode(b4a.concat([b4a.from([2]), bytes.subarray(1)]))]
+    ['unknown version', z32.encode(b4a.concat([b4a.from([3]), bytes.subarray(1)]))]
   ]
 
   for (const [name, input] of cases) {
@@ -655,12 +721,12 @@ test('token: encode refuses keys of the wrong size', (t) => {
   t.exception(() => token.encode({ ...tokenFields(), blindPeers: [b4a.alloc(33)] }))
 })
 
-function tokenFields() {
+function tokenFields(count = 2) {
   return {
     referrer: crypto.randomBytes(32),
     appSecret: crypto.randomBytes(32),
     collectorPublicKey: crypto.randomBytes(32),
-    blindPeers: [crypto.randomBytes(32), crypto.randomBytes(32)]
+    blindPeers: Array.from({ length: count }, () => crypto.randomBytes(32))
   }
 }
 
@@ -678,3 +744,4 @@ const APP = {
   collectorPublicKey: APP_COLLECTOR.publicKey
 }
 const APP_TOKEN = token.encode({ ...APP, blindPeers: [] })
+const PUBLIC_TOKEN = token.encode({ ...APP, collectorPublicKey: null, blindPeers: [] })
