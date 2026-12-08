@@ -14,7 +14,7 @@ const Wakeup = require('protomux-wakeup')
 const PearMetrics = require('.')
 const entry = require('./lib/entry')
 const token = require('./lib/token')
-const topic = require('./lib/topic')
+const { topic } = require('./lib/format')
 
 test('requires at least one swarm', (t) => {
   t.exception(() => new PearMetrics(), /swarms is required/)

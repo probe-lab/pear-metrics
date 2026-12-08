@@ -9,10 +9,9 @@ const Wakeup = require('protomux-wakeup')
 const safetyCatch = require('safety-catch')
 const { platform } = require('which-runtime')
 const entry = require('./lib/entry')
-const isName = require('./lib/name')
+const { isName, topic } = require('./lib/format')
 const LoopLag = require('./lib/loop-lag')
 const Token = require('./lib/token')
-const topic = require('./lib/topic')
 const { readConnects, readDht, subtract, natType } = require('./lib/network')
 
 // The most collectors that an install connects to
@@ -53,6 +52,7 @@ class PearMetrics extends EventEmitter {
     // The swarms to measure, by name: { game: gameSwarm, updater: updaterSwarm }
     this.swarms = swarms
     this.version = version // of the app
+
     // Reaches the collectors and the blind peers. Owned by the app: never
     // destroyed here. When it is a measured node, its DHT requests show in the
     // samples.
@@ -62,6 +62,7 @@ class PearMetrics extends EventEmitter {
     this.collectorPublicKey = collectorPublicKey
     this.blindPeers = blindPeers
     this.interval = interval
+
     // Time between lookups of the topic, while there are fewer than three
     // connections to collectors
     this.lookupInterval = lookupInterval
@@ -69,12 +70,14 @@ class PearMetrics extends EventEmitter {
 
     this._appKeyPair = crypto.keyPair(appSecret)
     this._stats = null
+
     // One entry per DHT node, under the name of the first swarm that uses it,
     // so a node shared by two swarms is counted once
     this._nodes = new Map()
     for (const [name, swarm] of Object.entries(swarms)) {
       if (!this._nodes.has(swarm.dht)) this._nodes.set(swarm.dht, name)
     }
+
     this._baseline = null
     this._start = 0
     this._loopLag = new LoopLag()
