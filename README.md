@@ -18,7 +18,8 @@ const metrics = new PearMetrics({
   version: '1.0.0', // the app's version
   dht: updaterSwarm.dht, // the DHT node that sends; default: the first swarm's
   storage: './pear-metrics', // where the log is stored
-  token: APP_TOKEN // from pear-metrics-collector --init
+  token: APP_TOKEN, // from pear-metrics-collector --init
+  retention: 7 * 24 * 60 * 60_000 // time to keep an entry of the log, in ms; this is the default
 })
 
 metrics.on('sample', (sample) => console.log(sample))
@@ -41,6 +42,12 @@ After a connection closes, and after the DHT node resumes from a suspend, pear-m
 If the app token lists blind peers, pear-metrics also puts the log there. The two paths run at the same time.
 
 The lookups and the connections add to the `requests` counters of the node that sends. Each connection to a collector or a blind peer outside the local network adds one to its `punches` counters. The `sends` field of a sample marks this node.
+
+## Retention
+
+The log keeps each sample for 7 days, then drops it from the device. The first entry, which shows that the install joined with the app secret, and the newest entry always stay: a collector that sees the log for the first time reads these two. A sealed entry cannot be read on the device, so once a day pear-metrics saves the time and the length of the log in the local data of the log, and drops the entries from before a time that is more than 7 days ago. A sample goes when it is 7 to 8 days old. The disk space comes back when the storage compacts its files.
+
+The `retention` option sets the time. The collector has its own setting with the same default.
 
 ## Scenarios
 

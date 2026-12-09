@@ -11,6 +11,7 @@ const { platform } = require('which-runtime')
 const entry = require('./lib/entry')
 const { isName, topic } = require('./lib/format')
 const LoopLag = require('./lib/loop-lag')
+const retention = require('./lib/retention')
 const Token = require('./lib/token')
 const { readConnects, readDht, subtract, natType } = require('./lib/network')
 
@@ -34,6 +35,7 @@ class PearMetrics extends EventEmitter {
     token,
     interval = 60_000,
     lookupInterval = 5 * 60_000,
+    retention = 7 * 24 * 60 * 60_000,
     offline = false
   } = {}) {
     super()
@@ -66,6 +68,8 @@ class PearMetrics extends EventEmitter {
     // Time between lookups of the topic, while there are fewer than three
     // connections to collectors
     this.lookupInterval = lookupInterval
+    // Time to keep an entry of the log on the device, in ms
+    this.retention = retention
     this.offline = offline // for tests: the log stays on the device
 
     this._appKeyPair = crypto.keyPair(appSecret)
@@ -286,6 +290,7 @@ class PearMetrics extends EventEmitter {
     const sample = this._sample()
     this.emit('sample', sample)
     this._append({ type: 'sample', ...sample })
+    this._drop()
   }
 
   // Appends run one after another, so close() can wait for the last one
@@ -293,6 +298,16 @@ class PearMetrics extends EventEmitter {
     const log = this._log
     const sealed = entry.seal(value, log.key, this.collectorPublicKey)
     this._appending = this._appending.then(() => log.append(sealed)).catch(safetyCatch)
+  }
+
+  // Drops the entries that are older than the retention, after the appends.
+  // The newest entry stays: a collector that sees the log for the first time
+  // reads it.
+  _drop() {
+    const log = this._log
+    this._appending = this._appending
+      .then(() => retention.drop(log, log.length - 1, this.retention))
+      .catch(safetyCatch)
   }
 
   _readCounters() {

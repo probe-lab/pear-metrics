@@ -372,6 +372,49 @@ test('log: opt-out writes no last sample', async (t) => {
   t.is(samples, 0)
 })
 
+test('log: keeps entries for 7 days by default', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+  t.is(metrics.retention, 7 * 24 * 60 * 60_000)
+})
+
+test('log: drops the entries that are older than the retention, but not the join entry and the newest one', async (t) => {
+  const metrics = new PearMetrics(await options(t, { retention: 300 }))
+
+  await metrics.enable()
+  const key = metrics.key
+  await sleep(1500)
+  await metrics.close()
+
+  const kept = await localEntries(metrics.storage, key)
+  const length = kept.at(-1) + 1
+  t.is(kept[0], 0, 'the join entry stays')
+  t.absent(kept.includes(1), 'the first sample is dropped')
+  t.ok(kept.length > 2, `the newest samples stay (${kept.length - 1} of ${length - 1})`)
+  t.alike(kept.slice(1), range(kept[1], length), 'only old entries are dropped')
+})
+
+test('log: drops entries from before a restart', async (t) => {
+  const opts = await options(t, { retention: 600 })
+
+  const before = new PearMetrics(opts)
+  await before.enable()
+  const key = before.key
+  await sleep(400)
+  await before.close()
+  const length = (await localEntries(opts.storage, key)).length
+
+  await sleep(700)
+  const after = new PearMetrics(opts)
+  await after.enable()
+  await once(after, 'sample')
+  await after.close()
+
+  const kept = await localEntries(opts.storage, key)
+  t.is(kept[0], 0, 'the join entry stays')
+  t.absent(kept.includes(1), 'the first sample is dropped')
+  t.ok(kept.at(-1) >= length, 'the new samples stay')
+})
+
 test("send: the blind peer gets the log over the swarm's DHT node", async (t) => {
   const { bootstrap, blindPeer, opts } = await sendNetwork(t)
   const swarm = new Hyperswarm({ bootstrap })
@@ -913,6 +956,23 @@ async function readLog(storage, key) {
 
   await store.close()
   return blocks
+}
+
+// The entries of a log that are on the device
+async function localEntries(storage, key) {
+  const store = new Corestore(storage)
+  const core = store.get({ key })
+  await core.ready()
+
+  const entries = []
+  for (let i = 0; i < core.length; i++) if (await core.has(i)) entries.push(i)
+
+  await store.close()
+  return entries
+}
+
+function range(start, end) {
+  return Array.from({ length: end - start }, (_, i) => start + i)
 }
 
 function fakeSwarm({ dht = fakeDHT() } = {}) {
