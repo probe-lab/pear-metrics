@@ -1,8 +1,11 @@
+> [!WARNING]  
+> This package is in early development.
+
 # Pear Metrics
 
 Opt-in metrics for Pear apps.
 
-This package is in early development. After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, and sends the log to the app's collectors. If the app token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
+After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the app token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
 
 ## Usage
 
@@ -41,7 +44,9 @@ After a connection closes, and after the DHT node resumes from a suspend, pear-m
 
 If the app token lists blind peers, pear-metrics also puts the log there. The two paths run at the same time.
 
-The lookups and the connections add to the `requests` counters of the node that sends. Each connection to a collector or a blind peer outside the local network adds one to its `punches` counters. The `sends` field of a sample marks this node.
+The node that sends is the DHT node that pear-metrics uses for the lookups and the connections. Set it with the `dht` option. If you do not, pear-metrics uses the DHT node of the first swarm. The lookups and the connections add to the `requests` counters of this node. Each connection to a collector or a blind peer outside the local network adds one to its `punches` counters. The `sends` field of a sample marks this node.
+
+The connections to collectors and blind peers do not go through the app's swarms. pear-metrics opens them on the DHT node only. The swarms emit no `connection` event for them, the `swarms.<name>.connects` counters do not count them, and your app code never gets them.
 
 ## Retention
 
@@ -49,16 +54,20 @@ The log keeps each sample for 7 days, then drops it from the device. The first e
 
 The `retention` option sets the time. The collector has its own setting with the same default.
 
+### Size
+
+These are estimates for an app with two swarms. Each sample is about 0.7 KB of JSON, and sealing adds 48 bytes. An entry is never larger than 4 KB. With one sample each minute, an install writes about 1,440 entries and about 1 MB each day.
+
+With the default retention, the log holds 10,080 to 11,520 entries, which is about 7 to 9 MB. The log drops entries once a day, so it holds between 7 and 8 days of samples. An app with one swarm has smaller samples. The disk space comes back only when the storage compacts its files.
+
 ## Scenarios
 
-The app token sets one of two scenarios. You select it when you create the token with `pear-metrics-collector --init`.
+There are two metrics collection scenarios. The app token embeds the information and you can select it when you run `pear-metrics-collector --init`. The two scenarios are:
 
-|                          | Sealed (default)            | Public                      |
-| ------------------------ | --------------------------- | --------------------------- |
-| Samples in the log       | Sealed to the collector key | Plain                       |
-| Who can read the samples | The app's collector         | Everyone with the app token |
+1. Sealed - `pear-metrics` encrypts each sample to the collector key embedded in the app token. Only the app's collectors can read the samples (not even the app that embeds `pear-metrics` can read them after they are sealed)
+2. Public - Everyone can read the logs and the app token would only be required to find the logs.
 
-The app token is in each copy of the app. In the public scenario, tell your users before they opt in that everyone with the app token can read the samples of their install, and count totals from the samples of all installs.
+In the public scenario, tell your users before they opt in that everyone with the app token can read the samples of their install, and count totals from the samples of all installs.
 
 A change of scenario needs a new app token, and so a new release of the app. Samples that were public stay public.
 
