@@ -6,8 +6,8 @@
   "scripts": {
     "format": "prettier --write . && lunte --fix",
     "lint": "prettier --check . && lunte",
-    "test": "npm run lint && brittle-node test.js",
-    "test:bare": "brittle-bare test.js"
+    "test": "npm run lint && brittle-node test/*.js",
+    "test:bare": "brittle-bare test/*.js"
   },
   "repository": {
     "type": "git",
