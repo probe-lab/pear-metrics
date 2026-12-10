@@ -3,7 +3,6 @@ const fs = require('fs')
 const b4a = require('b4a')
 const BlindPeering = require('blind-peering')
 const Corestore = require('corestore')
-const crypto = require('hypercore-crypto')
 const HyperswarmStats = require('hyperswarm-stats')
 const Wakeup = require('protomux-wakeup')
 const safetyCatch = require('safety-catch')
@@ -49,7 +48,7 @@ class PearMetrics extends EventEmitter {
     if (!storage) throw new Error('storage is required')
     if (!token) throw new Error('token is required')
 
-    const { referrer, appSecret, collectorPublicKey, blindPeers } = Token.decode(token)
+    const { referrer, collectorPublicKey, blindPeers } = Token.decode(token)
 
     // The swarms to measure, by name: { game: gameSwarm, updater: updaterSwarm }
     this.swarms = swarms
@@ -72,7 +71,6 @@ class PearMetrics extends EventEmitter {
     this.retention = retention
     this.offline = offline // for tests: the log stays on the device
 
-    this._appKeyPair = crypto.keyPair(appSecret)
     this._stats = null
 
     // One entry per DHT node, under the name of the first swarm that uses it,
@@ -197,8 +195,7 @@ class PearMetrics extends EventEmitter {
     await this._log.ready()
 
     if (this._log.length === 0) {
-      const proof = entry.createProof(this._appKeyPair, this.referrer, this._log.key)
-      this._append({ type: 'join', proof })
+      this._append({ type: 'join' })
       await this._appending
     }
   }

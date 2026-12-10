@@ -50,7 +50,7 @@ The connections to collectors and blind peers do not go through the app's swarms
 
 ## Retention
 
-The log keeps each sample for 7 days, then drops it from the device. The first entry, which shows that the install joined with the app secret, and the newest entry always stay: a collector that sees the log for the first time reads these two. A sealed entry cannot be read on the device, so once a day pear-metrics saves the time and the length of the log in the local data of the log, and drops the entries from before a time that is more than 7 days ago. A sample goes when it is 7 to 8 days old. The disk space comes back when the storage compacts its files.
+The log keeps each sample for 7 days, then drops it from the device. The join entry, which is the first entry of the log, and the newest entry always stay: a collector that sees the log for the first time reads these two. A sealed entry cannot be read on the device, so once a day pear-metrics saves the time and the length of the log in the local data of the log, and drops the entries from before a time that is more than 7 days ago. A sample goes when it is 7 to 8 days old. The disk space comes back when the storage compacts its files.
 
 The `retention` option sets the time. The collector has its own setting with the same default.
 

@@ -282,8 +282,7 @@ test('log: starts with a join entry, then sealed samples', async (t) => {
   const blocks = await readLog(metrics.storage, key)
   const [join, first] = blocks.map((block) => entry.unseal(block, key, APP_COLLECTOR))
 
-  t.is(join.type, 'join')
-  t.ok(entry.verifyProof(join.proof, APP_PUBLIC_KEY, APP.referrer, key), 'valid proof')
+  t.alike(join, { type: 'join' })
   t.alike(first, { type: 'sample', ...sample })
   t.absent(
     blocks.some((block) => b4a.toString(block).includes('natType')),
@@ -305,8 +304,7 @@ test('log: with a public token, the entries are plain', async (t) => {
   const blocks = await readLog(metrics.storage, key)
   const [join, first] = blocks.map((block) => JSON.parse(b4a.toString(block)))
 
-  t.is(join.type, 'join')
-  t.ok(entry.verifyProof(join.proof, APP_PUBLIC_KEY, APP.referrer, key), 'valid proof')
+  t.alike(join, { type: 'join', log: b4a.toString(key, 'hex') })
   t.alike(first, { type: 'sample', ...sample, log: b4a.toString(key, 'hex') })
 })
 
@@ -1112,59 +1110,6 @@ test('entry: seal refuses values it cannot send', (t) => {
   t.exception(seal({ text: 'x'.repeat(entry.MAX_ENTRY_SIZE) }), /too large/)
 })
 
-test('proof: the app key creates a proof the collector can check', (t) => {
-  const { app, referrer, log } = proofKeys()
-  const proof = entry.createProof(app, referrer, log)
-
-  t.is(typeof proof, 'string', 'fits in an entry')
-  t.ok(entry.verifyProof(proof, app.publicKey, referrer, log))
-})
-
-test('proof: a proof from a wrong secret is rejected', (t) => {
-  const { app, referrer, log } = proofKeys()
-  const proof = entry.createProof(crypto.keyPair(), referrer, log)
-
-  t.absent(entry.verifyProof(proof, app.publicKey, referrer, log))
-})
-
-test('proof: a proof copied to another log or app is rejected', (t) => {
-  const { app, referrer, log } = proofKeys()
-  const proof = entry.createProof(app, referrer, log)
-
-  t.absent(entry.verifyProof(proof, app.publicKey, referrer, crypto.randomBytes(32)), 'other log')
-  t.absent(entry.verifyProof(proof, app.publicKey, crypto.randomBytes(32), log), 'other app')
-})
-
-test('proof: bad input returns false', (t) => {
-  const { app, referrer, log } = proofKeys()
-  const proof = entry.createProof(app, referrer, log)
-
-  const cases = [
-    ['null', null],
-    ['undefined', undefined],
-    ['a number', 42],
-    ['an object', { proof }],
-    ['bytes', b4a.from(proof, 'hex')],
-    ['an empty string', ''],
-    ['not hex', 'z'.repeat(proof.length)],
-    ['too short', proof.slice(2)],
-    ['too long', proof + '00'],
-    ['upper case', proof.toUpperCase()]
-  ]
-
-  for (const [name, input] of cases) {
-    t.is(entry.verifyProof(input, app.publicKey, referrer, log), false, name)
-  }
-})
-
-function proofKeys() {
-  return {
-    app: crypto.keyPair(crypto.randomBytes(32)),
-    referrer: crypto.randomBytes(32),
-    log: crypto.randomBytes(32)
-  }
-}
-
 test('token: decodes to what was encoded, sealed and public', (t) => {
   for (const count of [0, 1, 3]) {
     const sealed = tokenFields(count)
@@ -1182,36 +1127,21 @@ test('token: is one z32 string', (t) => {
 test('token: the format does not change by accident', (t) => {
   const fields = {
     referrer: b4a.alloc(32, 1),
-    appSecret: b4a.alloc(32, 2),
     collectorPublicKey: b4a.alloc(32, 3),
     blindPeers: [b4a.alloc(32, 4)]
   }
 
-  // version 2, two keys, flags 1, the collector key, one blind peer: 131 bytes
+  // version 2, the referrer, flags 1, the collector key, one blind peer: 99 bytes
   t.is(
     token.encode(fields),
-    'yeyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyrbogyadycbogyadycbogyadycbogyadycbogyadycbogyadycbogyeryonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryo'
+    'yeyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyedycbogyadycbogyadycbogyadycbogyadycbogyadycbogyadycyoebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyeby'
   )
 
-  // version 2, two keys, flags 0, one blind peer: 99 bytes
+  // version 2, the referrer, flags 0, one blind peer: 67 bytes
   t.is(
     token.encode({ ...fields, collectorPublicKey: null }),
-    'yeyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyyyoebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyeby'
+    'yeyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryonyybyonyebyryonyebyryonyebyryonyebyryonyebyryonyebyryony'
   )
-})
-
-test('token: refuses version 1', (t) => {
-  const { referrer, appSecret, collectorPublicKey, blindPeers } = tokenFields(1)
-  const bytes = [
-    b4a.from([1]),
-    referrer,
-    appSecret,
-    collectorPublicKey,
-    b4a.from([1]),
-    ...blindPeers
-  ]
-
-  t.exception(() => token.decode(z32.encode(b4a.concat(bytes))), /unknown version/)
 })
 
 test('token: rejects bad input', (t) => {
@@ -1257,7 +1187,6 @@ test('topic: the format does not change by accident', (t) => {
 function tokenFields(count = 2) {
   return {
     referrer: crypto.randomBytes(32),
-    appSecret: crypto.randomBytes(32),
     collectorPublicKey: crypto.randomBytes(32),
     blindPeers: Array.from({ length: count }, () => crypto.randomBytes(32))
   }
@@ -1268,12 +1197,9 @@ function entryKeys() {
 }
 
 // What the app token holds, and the collector's key pair
-const APP_SECRET = crypto.randomBytes(32)
 const APP_COLLECTOR = crypto.encryptionKeyPair()
-const APP_PUBLIC_KEY = crypto.keyPair(APP_SECRET).publicKey
 const APP = {
   referrer: crypto.randomBytes(32),
-  appSecret: APP_SECRET,
   collectorPublicKey: APP_COLLECTOR.publicKey
 }
 const APP_TOKEN = token.encode({ ...APP, blindPeers: [] })
