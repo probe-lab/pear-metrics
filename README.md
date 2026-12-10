@@ -5,7 +5,7 @@
 
 Opt-in metrics for Pear apps.
 
-After the user opts in, it writes a first sample at once, then samples the app's swarms and its event loop once a minute. It stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the app token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
+After the user opts in, it writes a first sample at once, then samples the app's swarms and its event loop once a minute. It stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the metrics token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
 
 ## Usage
 
@@ -21,7 +21,7 @@ const metrics = new PearMetrics({
   version: '1.0.0', // the app's version
   dht: updaterSwarm.dht, // the DHT node that sends; default: the first swarm's
   storage: './pear-metrics', // where the log is stored
-  token: APP_TOKEN, // from pear-metrics-collector --init
+  token: METRICS_TOKEN, // from pear-metrics-collector --init
   retention: 7 * 24 * 60 * 60_000 // time to keep an entry of the log, in ms; this is the default
 })
 
@@ -38,11 +38,11 @@ Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its 
 
 ## Sending
 
-The app's collectors announce themselves on a DHT topic that is made from the app token. On `enable()`, pear-metrics looks up the topic on the DHT node that sends, connects to the collectors it finds, three at most, and gives each one its log. The app's swarms do not get these connections.
+The app's collectors announce themselves on a DHT topic that is made from the metrics token. On `enable()`, pear-metrics looks up the topic on the DHT node that sends, connects to the collectors it finds, three at most, and gives each one its log. The app's swarms do not get these connections.
 
 After a connection closes, and after the DHT node resumes from a suspend, pear-metrics looks up the topic again up to six times, with waits that grow from 1 second to 60 seconds. While it has fewer than three connections, it also looks up the topic each 5 minutes. A collector that starts again has a new key, and an install finds it with one of these lookups.
 
-If the app token lists blind peers, pear-metrics also puts the log there. The two paths run at the same time.
+If the metrics token lists blind peers, pear-metrics also puts the log there. The two paths run at the same time.
 
 The node that sends is the DHT node that pear-metrics uses for the lookups and the connections. Set it with the `dht` option. If you do not, pear-metrics uses the DHT node of the first swarm. The lookups and the connections add to the `requests` counters of this node. Each connection to a collector or a blind peer outside the local network adds one to its `punches` counters. The `sends` field of a sample marks this node.
 
@@ -62,14 +62,14 @@ With the default retention, the log holds 10,080 to 11,520 entries, which is abo
 
 ## Scenarios
 
-There are two metrics collection scenarios. The app token embeds the information and you can select it when you run `pear-metrics-collector --init`. The two scenarios are:
+There are two metrics collection scenarios. The metrics token embeds the information and you can select it when you run `pear-metrics-collector --init`. The two scenarios are:
 
-1. Sealed - `pear-metrics` encrypts each sample to the collector key embedded in the app token. Only the app's collectors can read the samples (not even the app that embeds `pear-metrics` can read them after they are sealed)
-2. Public - Everyone can read the logs and the app token would only be required to find the logs.
+1. Sealed - `pear-metrics` encrypts each sample to the collector key embedded in the metrics token. Only the app's collectors can read the samples (not even the app that embeds `pear-metrics` can read them after they are sealed)
+2. Public - Everyone can read the logs and the metrics token would only be required to find the logs.
 
-In the public scenario, tell your users before they opt in that everyone with the app token can read the samples of their install, and count totals from the samples of all installs.
+In the public scenario, tell your users before they opt in that everyone with the metrics token can read the samples of their install, and count totals from the samples of all installs.
 
-A change of scenario needs a new app token, and so a new release of the app. Samples that were public stay public.
+A change of scenario needs a new metrics token, and so a new release of the app. Samples that were public stay public.
 
 ## Sample
 

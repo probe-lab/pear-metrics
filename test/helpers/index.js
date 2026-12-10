@@ -9,13 +9,13 @@ const entry = require('../../lib/entry')
 const token = require('../../lib/token')
 const { topic } = require('../../lib/format')
 
-// What the app token holds, and the collector's key pair
+// What the metrics token holds, and the collector's key pair
 const APP_COLLECTOR = crypto.encryptionKeyPair()
 const APP = {
   referrer: crypto.randomBytes(32),
   collectorPublicKey: APP_COLLECTOR.publicKey
 }
-const APP_TOKEN = token.encode({ ...APP, blindPeers: [] })
+const METRICS_TOKEN = token.encode({ ...APP, blindPeers: [] })
 const PUBLIC_TOKEN = token.encode({ ...APP, collectorPublicKey: null, blindPeers: [] })
 
 async function sendNetwork(t) {
@@ -113,7 +113,7 @@ async function options(t, opts) {
     version: '1.0.0',
     interval: 10,
     storage: (await tmp(t)) + '/pear-metrics',
-    token: APP_TOKEN,
+    token: METRICS_TOKEN,
     offline: true,
     ...opts
   }
@@ -177,7 +177,7 @@ function sleep(ms) {
 module.exports = {
   APP,
   APP_COLLECTOR,
-  APP_TOKEN,
+  METRICS_TOKEN,
   PUBLIC_TOKEN,
   collectorNetwork,
   connected,

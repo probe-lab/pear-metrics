@@ -1,6 +1,6 @@
 const test = require('brittle')
 const PearMetrics = require('..')
-const { APP_TOKEN, fakeSwarm } = require('./helpers')
+const { METRICS_TOKEN, fakeSwarm } = require('./helpers')
 
 test('requires at least one swarm', (t) => {
   t.exception(() => new PearMetrics(), /swarms is required/)
@@ -13,14 +13,25 @@ test('requires a version, storage and a valid token', (t) => {
   const version = '1.0.0'
   const storage = 'x'
 
-  t.exception(() => new PearMetrics({ swarms, storage, token: APP_TOKEN }), /version is required/)
-  t.exception(() => new PearMetrics({ swarms, version, token: APP_TOKEN }), /storage is required/)
+  t.exception(
+    () => new PearMetrics({ swarms, storage, token: METRICS_TOKEN }),
+    /version is required/
+  )
+  t.exception(
+    () => new PearMetrics({ swarms, version, token: METRICS_TOKEN }),
+    /storage is required/
+  )
   t.exception(() => new PearMetrics({ swarms, version, storage }), /token is required/)
   t.exception(() => new PearMetrics({ swarms, version, storage, token: 'abc' }), /invalid token/)
 })
 
 test('refuses names that the collector would ignore', (t) => {
-  const opts = { swarms: { app: fakeSwarm() }, version: '1.0.0', storage: 'x', token: APP_TOKEN }
+  const opts = {
+    swarms: { app: fakeSwarm() },
+    version: '1.0.0',
+    storage: 'x',
+    token: METRICS_TOKEN
+  }
 
   for (const version of ['1.0.0-rc.1+build_2', 'v1']) {
     t.execution(() => new PearMetrics({ ...opts, version }), version)
