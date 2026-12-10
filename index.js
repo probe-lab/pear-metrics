@@ -134,6 +134,10 @@ class PearMetrics extends EventEmitter {
     this._start = Date.now()
     this._loopLag.start()
     this._timer = setInterval(() => this._tick(), this.interval)
+
+    // A first sample at once, so the collector sees the install without a wait
+    // of one interval. It has no counts: it starts at the opt-in.
+    this._tick()
   }
 
   // Opt-out. Stops sampling at once and deletes the log, also one from an

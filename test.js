@@ -38,6 +38,18 @@ test('is off until enabled, and off again after disable', async (t) => {
   t.is(samples, before, 'no samples after disable')
 })
 
+test('samples at once on opt-in, without waiting for the interval', async (t) => {
+  const metrics = new PearMetrics(await options(t, { interval: 60_000 }))
+  t.teardown(() => metrics.disable())
+  const samples = []
+  metrics.on('sample', (sample) => samples.push(sample))
+
+  await metrics.enable()
+
+  t.is(samples.length, 1, 'one sample before enable() returns')
+  t.is(samples[0].swarms.app.connects.client.attempted, 0, 'no counts yet')
+})
+
 test('counts only what happens after the opt-in', async (t) => {
   const swarm = fakeSwarm()
   const metrics = new PearMetrics(await options(t, { swarms: { app: swarm } }))
@@ -258,11 +270,14 @@ test('refuses names that the collector would ignore', (t) => {
 test('log: starts with a join entry, then sealed samples', async (t) => {
   const metrics = new PearMetrics(await options(t))
   t.is(metrics.key, null, 'no log before enable')
+  const samples = []
+  metrics.on('sample', (sample) => samples.push(sample))
 
   await metrics.enable()
   const key = metrics.key
-  const [sample] = await once(metrics, 'sample')
+  await once(metrics, 'sample')
   await metrics.close()
+  const [sample] = samples // the one at the opt-in
 
   const blocks = await readLog(metrics.storage, key)
   const [join, first] = blocks.map((block) => entry.unseal(block, key, APP_COLLECTOR))
@@ -278,11 +293,14 @@ test('log: starts with a join entry, then sealed samples', async (t) => {
 
 test('log: with a public token, the entries are plain', async (t) => {
   const metrics = new PearMetrics(await options(t, { token: PUBLIC_TOKEN }))
+  const samples = []
+  metrics.on('sample', (sample) => samples.push(sample))
 
   await metrics.enable()
   const key = metrics.key
-  const [sample] = await once(metrics, 'sample')
+  await once(metrics, 'sample')
   await metrics.close()
+  const [sample] = samples // the one at the opt-in
 
   const blocks = await readLog(metrics.storage, key)
   const [join, first] = blocks.map((block) => JSON.parse(b4a.toString(block)))
@@ -354,11 +372,15 @@ test('log: close writes a last sample', async (t) => {
   const key = metrics.key
   await metrics.close()
 
-  t.is(samples.length, 1, 'one sample, before the first interval ends')
+  t.is(
+    samples.length,
+    2,
+    'the sample at the opt-in and the last one, before the first interval ends'
+  )
 
   const blocks = await readLog(metrics.storage, key)
-  t.is(blocks.length, 2, 'join entry and the last sample')
-  t.alike(entry.unseal(blocks[1], key, APP_COLLECTOR), { type: 'sample', ...samples[0] })
+  t.is(blocks.length, 3, 'join entry, the sample at the opt-in and the last sample')
+  t.alike(entry.unseal(blocks[2], key, APP_COLLECTOR), { type: 'sample', ...samples[1] })
 })
 
 test('log: opt-out writes no last sample', async (t) => {
@@ -367,9 +389,10 @@ test('log: opt-out writes no last sample', async (t) => {
   metrics.on('sample', () => samples++)
 
   await metrics.enable()
+  t.is(samples, 1, 'the sample at the opt-in')
   await metrics.disable()
 
-  t.is(samples, 0)
+  t.is(samples, 1, 'no sample at the opt-out')
 })
 
 test('log: keeps entries for 7 days by default', async (t) => {

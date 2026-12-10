@@ -5,7 +5,7 @@
 
 Opt-in metrics for Pear apps.
 
-After the user opts in, it samples the app's swarms and its event loop once a minute, stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the app token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
+After the user opts in, it writes a first sample at once, then samples the app's swarms and its event loop once a minute. It stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the app token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
 
 ## Usage
 
