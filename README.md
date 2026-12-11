@@ -12,6 +12,7 @@ After the user opts in, it writes a first sample at once, then samples the app's
 ```js
 const Hyperswarm = require('hyperswarm')
 const PearMetrics = require('pear-metrics')
+const config = require('./pear.json')
 
 const gameSwarm = new Hyperswarm()
 const updaterSwarm = new Hyperswarm()
@@ -21,7 +22,7 @@ const metrics = new PearMetrics({
   version: '1.0.0', // the app's version
   dht: updaterSwarm.dht, // the DHT node that sends; default: the first swarm's
   storage: './pear-metrics', // where the log is stored
-  token: METRICS_TOKEN, // from pear-metrics-collector --init
+  token: config.metrics.token, // written by pear-metrics-collector init
   retention: 7 * 24 * 60 * 60_000 // time to keep an entry of the log, in ms; this is the default
 })
 
@@ -35,6 +36,20 @@ await metrics.close() // when the app shuts down, before the swarms are destroye
 The version and the swarm names are up to 32 letters, digits or `. _ + -`, and start with a letter or a digit.
 
 Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes.
+
+## Metrics token
+
+Run `pear-metrics-collector init` in the project folder of the app. It makes the keys of the app's collectors and writes the metrics token to `metrics.token` in `pear.json`:
+
+```json
+{
+  "metrics": {
+    "token": "<metrics token>"
+  }
+}
+```
+
+The app reads the token from there and gives it to `PearMetrics`. `pear.json` is in the staged drive of the app, so each peer of the app can read it. Only the metrics token goes there. The collector also prints a read token, and keeps a collector secret key: neither goes into the app.
 
 ## Sending
 
@@ -62,7 +77,7 @@ With the default retention, the log holds 10,080 to 11,520 entries, which is abo
 
 ## Scenarios
 
-There are two metrics collection scenarios. The metrics token embeds the information and you can select it when you run `pear-metrics-collector --init`. The two scenarios are:
+There are two metrics collection scenarios. The metrics token embeds the information and you can select it when you run `pear-metrics-collector init`. The two scenarios are:
 
 1. Sealed - `pear-metrics` encrypts each sample to the collector key embedded in the metrics token. Only the app's collectors can read the samples (not even the app that embeds `pear-metrics` can read them after they are sealed)
 2. Public - Everyone can read the logs and the metrics token would only be required to find the logs.
