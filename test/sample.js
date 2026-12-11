@@ -116,6 +116,7 @@ test('has only the listed fields', async (t) => {
   const [sample] = await once(metrics, 'sample')
 
   t.alike(Object.keys(sample).sort(), [
+    'app',
     'dht',
     'loopLag',
     'platform',
