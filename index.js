@@ -1,5 +1,6 @@
 const { EventEmitter } = require('events')
 const fs = require('fs')
+const Counters = require('./lib/counters')
 const { isName } = require('./lib/format')
 const Log = require('./lib/log')
 const Sampler = require('./lib/sampler')
@@ -52,7 +53,8 @@ class PearMetrics extends EventEmitter {
     this.retention = retention
     this.offline = offline // for tests: the log stays on the device
 
-    this._sampler = new Sampler(swarms, version)
+    this._counters = new Counters()
+    this._sampler = new Sampler(swarms, version, this._counters)
     this._timer = null
     this._log = null
     this._sender = null
@@ -66,6 +68,12 @@ class PearMetrics extends EventEmitter {
   // after an opt-out gives a new key.
   get key() {
     return this._log === null ? null : this._log.key
+  }
+
+  // A counter of the app, such as games_started_total. It counts from 0 at each
+  // enable(), and each sample has its total since then.
+  counter(name, opts) {
+    return this._counters.add(name, opts)
   }
 
   // Opt-in. Creates the log on the first opt-in, and reuses it after a restart.

@@ -5,7 +5,7 @@
 
 Opt-in metrics for Pear apps.
 
-After the user opts in, it writes a first sample at once, then samples the app's swarms and its event loop once a minute. It stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the metrics token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
+After the user opts in, it writes a first sample at once, then samples the app's swarms, its event loop and the app's own counters once a minute. It stores each sample in a log on the device, and sends the log to the [app's collectors](https://github.com/probe-lab/pear-metrics-collector). If the metrics token lists blind peers, it also sends the log there. By default the samples are sealed so that only the app's collector can read them.
 
 ## Usage
 
@@ -25,6 +25,9 @@ const metrics = new PearMetrics({
   retention: 7 * 24 * 60 * 60_000 // time to keep an entry of the log, in ms; this is the default
 })
 
+const gamesEnded = metrics.counter('games_ended_total', { labels: { result: ['win', 'loss'] } })
+gamesEnded.inc({ result: 'win' }) // see App counters
+
 metrics.on('sample', (sample) => console.log(sample))
 
 await metrics.enable() // after the user opts in
@@ -35,6 +38,27 @@ await metrics.close() // when the app shuts down, before the swarms are destroye
 The version and the swarm names are up to 32 letters, digits or `. _ + -`, and start with a letter or a digit.
 
 Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes.
+
+## App counters
+
+The app can count its own events, such as the games that were started or won. `metrics.counter(name, { labels })` adds a counter and returns it:
+
+```js
+const started = metrics.counter('games_started_total')
+const ended = metrics.counter('games_ended_total', {
+  labels: { result: ['win', 'loss'], mode: ['solo', 'duo'] }
+})
+
+started.inc() // adds 1
+started.inc(3) // adds 3
+ended.inc({ result: 'win', mode: 'solo' })
+```
+
+The name is a Prometheus counter name: letters, digits and `_`, at most 32 characters, starting with a letter and ending in `_total`. A label has a fixed list of values, each a name as for the version. `inc()` throws for a label or a value that is not in the list. Thus no free text, such as a user name or a peer key, can get into a sample. `version`, `platform` and `process` are not label names, because the collector adds these labels to each metric.
+
+Like the other counters of a sample, an app counter counts from 0 at `enable()`, and each sample has its total since then. Counts from before `enable()` do not show. Each sample has a count for each combination of label values, also when it is 0. The app counters can take 2 KB of a sample at most, with each count at its largest. `counter()` throws when a new counter does not fit.
+
+The app counters are part of the samples. Tell your users what the app counts before they opt in. A collector from before the app counters ignores them and counts the other metrics.
 
 ## Sending
 
@@ -56,7 +80,7 @@ The `retention` option sets the time. The collector has its own setting with the
 
 ### Size
 
-These are estimates for an app with two swarms. Each sample is about 0.7 KB of JSON, and sealing adds 48 bytes. An entry is never larger than 4 KB. With one sample each minute, an install writes about 1,440 entries and about 1 MB each day.
+These are estimates for an app with two swarms and no app counters. Each sample is about 0.7 KB of JSON, and sealing adds 48 bytes. An entry is never larger than 4 KB. With one sample each minute, an install writes about 1,440 entries and about 1 MB each day.
 
 With the default retention, the log holds 10,080 to 11,520 entries, which is about 7 to 9 MB. The log drops entries once a day, so it holds between 7 and 8 days of samples. An app with one swarm has smaller samples. The disk space comes back only when the storage compacts its files.
 
@@ -73,24 +97,27 @@ A change of scenario needs a new metrics token, and so a new release of the app.
 
 ## Sample
 
-| Field                    | Content                                                                  |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `time`                   | Time of the sample, in milliseconds                                      |
-| `start`                  | Time when the counters started at 0, in milliseconds                     |
-| `version`                | The app's version                                                        |
-| `platform`               | Operating system, such as `darwin`, `linux`, `win32`, `ios` or `android` |
-| `process`                | Process type, `worker` for now                                           |
-| `swarms.<name>.connects` | Outgoing connections attempted and opened, incoming connections opened   |
-| `dht.<name>.firewalled`  | The DHT node's firewalled flag                                           |
-| `dht.<name>.natType`     | `open`, `consistent`, `random` or `unknown`, derived from the DHT node   |
-| `dht.<name>.sends`       | `true` for the node that sends the log                                   |
-| `dht.<name>.punches`     | Holepunch attempts: `consistent`, `random`, `open`                       |
-| `dht.<name>.requests`    | DHT request `responses` and `timeouts`                                   |
-| `loopLag`                | Event loop lag `p50` and `p99` in milliseconds since the previous sample |
+| Field                    | Content                                                                                 |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| `time`                   | Time of the sample, in milliseconds                                                     |
+| `start`                  | Time when the counters started at 0, in milliseconds                                    |
+| `version`                | The app's version                                                                       |
+| `platform`               | Operating system, such as `darwin`, `linux`, `win32`, `ios` or `android`                |
+| `process`                | Process type, `worker` for now                                                          |
+| `swarms.<name>.connects` | Outgoing connections attempted and opened, incoming connections opened                  |
+| `dht.<name>.firewalled`  | The DHT node's firewalled flag                                                          |
+| `dht.<name>.natType`     | `open`, `consistent`, `random` or `unknown`, derived from the DHT node                  |
+| `dht.<name>.sends`       | `true` for the node that sends the log                                                  |
+| `dht.<name>.punches`     | Holepunch attempts: `consistent`, `random`, `open`                                      |
+| `dht.<name>.requests`    | DHT request `responses` and `timeouts`                                                  |
+| `app.<name>`             | An app counter: a number, or per label value, such as `{ result: { win: 2, loss: 1 } }` |
+| `loopLag`                | Event loop lag `p50` and `p99` in milliseconds since the previous sample                |
 
 `swarms` has one entry per swarm. `dht` has one entry per DHT node, under the name of the first swarm that uses it, so a node that two swarms share is counted once.
 
-`connects`, `punches` and `requests` are totals since `start`, which is the time of `enable()`. A connection that starts before `enable()` and opens after it adds to `opened` only.
+`app` has one entry per app counter. With more than one label, the labels nest in the order of the declaration: `{ result: { win: { mode: { solo: 1, duo: 0 } } } }`.
+
+`connects`, `punches`, `requests` and the app counters are totals since `start`, which is the time of `enable()`. A connection that starts before `enable()` and opens after it adds to `opened` only.
 
 There is no count of incoming connection attempts or of successful holepunches.
 
