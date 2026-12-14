@@ -1,12 +1,13 @@
-const { EventEmitter } = require('events')
 const fs = require('fs')
+const ReadyResource = require('ready-resource')
+const safetyCatch = require('safety-catch')
 const { isName } = require('./lib/format')
 const Log = require('./lib/log')
 const Sampler = require('./lib/sampler')
 const Sender = require('./lib/sender')
 const Token = require('./lib/token')
 
-class PearMetrics extends EventEmitter {
+class PearMetrics extends ReadyResource {
   constructor({
     swarms,
     version,
@@ -56,6 +57,7 @@ class PearMetrics extends EventEmitter {
     this._timer = null
     this._log = null
     this._sender = null
+    this._queue = Promise.resolve()
   }
 
   get enabled() {
@@ -69,8 +71,31 @@ class PearMetrics extends EventEmitter {
   }
 
   // Opt-in. Creates the log on the first opt-in, and reuses it after a restart.
+  // Does nothing after close().
   async enable() {
-    if (this._log !== null) return
+    await this.ready()
+    return this._run(() => this._enable())
+  }
+
+  // Opt-out. Stops sampling at once and deletes the log, also one from an
+  // earlier run.
+  async disable() {
+    await this.ready()
+    return this._run(() => this._disable())
+  }
+
+  // For when the app shuts down, with close(): writes a last sample for the
+  // time since the previous one, then stops sampling and keeps the log. Call
+  // it before the swarm is destroyed.
+  _close() {
+    return this._run(async () => {
+      if (this.enabled) this._tick()
+      await this._stop()
+    })
+  }
+
+  async _enable() {
+    if (this._log !== null || this.closing !== null) return
 
     this._log = new Log(this.storage, this.collectorPublicKey)
     await this._log.ready()
@@ -91,19 +116,9 @@ class PearMetrics extends EventEmitter {
     this._tick()
   }
 
-  // Opt-out. Stops sampling at once and deletes the log, also one from an
-  // earlier run.
-  async disable() {
+  async _disable() {
     await this._stop()
     await fs.promises.rm(this.storage, { recursive: true, force: true })
-  }
-
-  // For when the app shuts down: writes a last sample for the time since the
-  // previous one, then stops sampling and keeps the log. Call it before the
-  // swarm is destroyed.
-  async close() {
-    if (this.enabled) this._tick()
-    await this._stop()
   }
 
   async _stop() {
@@ -131,6 +146,14 @@ class PearMetrics extends EventEmitter {
     this.emit('sample', sample)
     this._log.append({ type: 'sample', ...sample })
     this._log.drop(this.retention)
+  }
+
+  // enable(), disable() and close() run one after another, so that one does
+  // not change the log while another opens or closes it
+  _run(fn) {
+    const run = this._queue.then(fn)
+    this._queue = run.catch(safetyCatch)
+    return run
   }
 }
 
