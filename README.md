@@ -37,6 +37,8 @@ The version and the swarm names are up to 32 letters, digits or `. _ + -`, and s
 
 Metrics are off until you call `enable()`. pear-metrics runs no DHT node of its own and never destroys the app's swarms or DHT nodes.
 
+`enable()`, `disable()` and `close()` run one after another, so you can call them at any time. After `close()`, `enable()` does nothing.
+
 ## Metrics token
 
 Run `pear-metrics-collector init` in the project folder of the app. It makes the keys of the app's collectors and writes the metrics token to `metrics.token` in `pear.json`:

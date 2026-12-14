@@ -108,6 +108,39 @@ test('log: opt-out deletes a log from an earlier run', async (t) => {
   t.absent(fs.existsSync(opts.storage), 'storage deleted')
 })
 
+test('log: a second enable at the same time waits for the first', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+  t.teardown(() => metrics.close())
+
+  const first = metrics.enable()
+  await metrics.enable()
+
+  t.ok(metrics.enabled, 'enabled after the second call')
+  t.ok(metrics.key)
+  await first
+})
+
+test('log: close during enable stops what enable started', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+
+  const enabling = metrics.enable()
+  await metrics.close()
+  await enabling
+
+  t.absent(metrics.enabled, 'not enabled')
+  t.is(metrics.key, null, 'log closed')
+})
+
+test('log: enable after close does nothing', async (t) => {
+  const metrics = new PearMetrics(await options(t))
+
+  await metrics.close()
+  await metrics.enable()
+
+  t.absent(metrics.enabled, 'not enabled')
+  t.absent(fs.existsSync(metrics.storage), 'no log created')
+})
+
 test('log: close writes a last sample', async (t) => {
   const metrics = new PearMetrics(await options(t, { interval: 60_000 }))
   const samples = []
